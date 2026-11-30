@@ -7,7 +7,7 @@ const PANELS = [
   { id: "inbox", label: "Inbox", icon: "mods/cc-tabs/inbox.svg" },
   { id: "jira", label: "Jira", icon: "mods/cc-tabs/jira.svg" },
   { id: "tasks", label: "Tasks", icon: "mods/cc-tabs/tasks.svg" },
-  { id: "files", label: "Files", icon: "mods/files/file.svg" },
+  { id: "files", label: "Files", icon: "mods/cc-files/file.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
 ];
 

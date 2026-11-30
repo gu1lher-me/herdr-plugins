@@ -67,9 +67,12 @@ usage bars.
 
 - `layouts/command-center.json`: Herdr's `main` tree with `tabs` → `cc-tabs`, `status` → `cc-status`, the `main`
   tab block wrapped in a `stack` `center` with a `board` block (`cc-board`), `panel-body` children `inbox`
-  (`cc-inbox`), `jira` (`cc-jira`), `tasks` (`cc-tasks`), `files`, `changes`, and a `usage` block (`cc-usage`)
-  before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `agents`, `pane`, `files`, `changes`,
+  (`cc-inbox`), `jira` (`cc-jira`), `tasks` (`cc-tasks`), `files` (`cc-files`), `changes`, and a `usage` block (`cc-usage`)
+  before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `agents`, `pane`, `changes`,
   `worktree`, `menu`, `new-menu`.
+- `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
+  this year `Nov 25`, older `Nov 2024`; the full date on hover), from one `stat` per listed folder (GNU `-c %Y`,
+  else BSD `-f %m`; no dates when the line count doesn't match the files).
 - `cc-status` is the only fetcher, on a one-minute `cx.timer`: per local space's branch `gh pr view` (GitHub
   repos) or Bitbucket's REST API (`bitbucket.js`: the branch's open PR and its commit's build statuses, with a
   Keychain token), review requests from `gh search prs` and Bitbucket, `hc read` when an agent becomes blocked,
