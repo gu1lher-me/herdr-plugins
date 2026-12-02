@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DEFAULTS } from "./mods/cc-status/settings.js";
+import { describe, staleForks } from "./scripts/check-forks.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const app = process.env.HERDR_APP_HOME || join(homedir(), ".config", "herdr-app");
@@ -129,6 +130,9 @@ for (const m of mods) {
     console.log(`  ${m}: FAILED\n${(e.stderr || e.stdout || e.message).trim()}`);
   }
 }
+
+// Only a warning: an out-of-date copy still works, it just lacks what Herdr added since.
+for (const s of staleForks() ?? []) console.log(`  note: ${describe(s)}`);
 
 if (args.has("--switch") && !failed) herdr("do", "layout.switch", JSON.stringify({ name: LAYOUT }));
 process.exit(failed ? 1 : 0);

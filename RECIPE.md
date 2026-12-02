@@ -73,6 +73,12 @@ usage bars.
 - `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
   this year `Nov 25`, older `Nov 2024`; the full date on hover), from one `stat` per listed folder (GNU `-c %Y`,
   else BSD `-f %m`; no dates when the line count doesn't match the files).
+- `cc-tabs` is Herdr's `tabs` (0.1.15) with the Inbox, Jira, Tasks, Files and Changes buttons, the Terminals | Board
+  switch, the Inbox count and each tab's Jira issue; Herdr's later changes to `tabs` aren't merged yet.
+- `forks.json` keeps, per copied mod, the Herdr version it was last brought up to date with and the fingerprints
+  Herdr lists for that version's files in `~/.config/herdr-app/installed.json`; `scripts/check-forks.mjs` compares
+  them with the installed ones (a copy never synced has `"files": null`). `NOTICE` and `LICENSE-APACHE` cover the
+  Apache-2.0 parts.
 - `cc-status` is the only fetcher, on a one-minute `cx.timer`: per local space's branch `gh pr view` (GitHub
   repos) or Bitbucket's REST API (`bitbucket.js`: the branch's open PR and its commit's build statuses, with a
   Keychain token), review requests from `gh search prs` and Bitbucket, `hc read` when an agent becomes blocked,
@@ -115,7 +121,7 @@ usage bars.
 
 ## Done when
 
-- `node install.mjs` prints `ok` for all eleven `cc-*` mods and `herdr-app status` shows no errors.
+- `node install.mjs` prints `ok` for all twelve `cc-*` mods and `herdr-app status` shows no errors.
 - `node scripts/preview.mjs` saves `preview.png` and `docs/board.png` showing the Inbox with five items and the
   Board with six cards, Tasks showing ENG-412's goal, plan, decisions, three changed files and two commits.
 - ⌘⌥2 shows the Board and ⌘⌥1 the terminals; ⌘⌥I/J/T switch the panel.

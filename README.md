@@ -35,6 +35,11 @@ it installed itself (marked `.cc-managed`), and binds ⌘⌥1 and ⌘⌥2 (Termi
 Jira, Tasks) in `keys.json`, leaving any key you already use. Over an install of the Linear version it removes
 `cc-linear` and its ⌘⌥L binding.
 
+`cc-files` and `cc-tabs` are copies of Herdr's own `files` and `tabs` mods. `forks.json` records which Herdr version
+each was last brought up to date with, and `node scripts/check-forks.mjs` (also run at the end of every install) says
+which ones Herdr has changed since. After merging Herdr's changes into a copy, run
+`node scripts/check-forks.mjs --sync <mod>`.
+
 ### API tokens (Bitbucket, Jira)
 
 Two Atlassian API tokens, each made at id.atlassian.com → Security → API tokens → **Create API token with scopes**
@@ -174,4 +179,5 @@ standup draft).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The parts copied from Herdr (`cc-files`, `cc-tabs` and the layout) stay under
+Herdr's Apache License 2.0 ([LICENSE-APACHE](LICENSE-APACHE)); [NOTICE](NOTICE) says what changed in each.
