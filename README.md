@@ -93,7 +93,7 @@ paying to fail; a free check of Claude Code's own "needs sign-in" list catches m
 |---|---|---|
 | `cc-tabs` | tab bar | Herdr's tab bar, with a Terminals | Board toggle (⌘⌥1, ⌘⌥2) and Inbox · Jira · Tasks · Files · Changes buttons (⌘⌥I, ⌘⌥J, ⌘⌥T), the Inbox count and each tab's Jira issue |
 | `cc-board` | center (stack with the terminals) | One card per piece of work (agent, Jira issue and PR joined by branch) in Needs you, In progress, In review and Todo (backlog issues too); filters by the Start dialog's folders; click selects the tab and shows Tasks, Open goes to the terminal, plus Fix CI, PR, Start and Jira |
-| `cc-inbox` | side panel | Blocked agents with their prompt, finished agents, Slack asks, failed CI on your branches' PRs (Fix CI starts Claude on it), PRs that request your review; the standup draft at its foot |
+| `cc-inbox` | side panel | Claude sessions a reboot or a herdr-core restart stopped (Resume all types `claude --resume` into each restored shell), blocked agents with their prompt, finished agents, Slack asks, failed CI on your branches' PRs (Fix CI starts Claude on it), PRs that request your review; the standup draft at its foot |
 | `cc-jira` | side panel | Your open Jira issues by status, backlog included, each linked to the space and tab on its branch, with agent status and PR checks; Start on unlinked ones |
 | `cc-start` | dialog | Start from issue: a new worktree on a branch named by your pattern, next to the repo as `<repo>-<issue key>` (or a tab), Claude in plan, auto or ask-first mode, the whole issue as its first message (description and comments, read from Jira as the dialog opens: a few seconds and under a cent), and optionally move the issue to In Progress |
 | `cc-tasks` | side panel | For each tab of the shown space: goal, plan, decisions, assumptions, what's not done (from `.agents/tasks/`), plus changed files, commits and PR checks from git; a red box when the agent is waiting on you |
@@ -110,7 +110,8 @@ every 3 minutes, `gh pr view` on GitHub repos or two Bitbucket API calls (the br
 statuses) on Bitbucket ones; review requests every 5 minutes (`gh search prs user-review-requested:@me`, and on
 Bitbucket the open PRs listing you as a reviewer in each Bitbucket repo open in Herdr or under the repo folders, since
 Bitbucket has no workspace-wide search); `hc read` once when an agent becomes blocked; and every 15 seconds, for each
-local Claude Code terminal, `hc get`, its `~/.claude/sessions/<pid>.json` and `tail -c` of its transcript (for the model). Remote spaces and
+local Claude Code terminal (and each one it remembers), `hc get`, its `~/.claude/sessions/<pid>.json` and `tail -c` of its
+transcript (for the model). Remote spaces and
 `main`/`master` branches are skipped. Click the PRs time in the status bar to check now. A failed check keeps the
 last results and shows its error there.
 
@@ -158,6 +159,16 @@ the newest session log under `~/.codex/sessions`, so they update when Codex runs
 
 Branches link to issues by key: a branch is an issue's when the key appears in it as a whole token
 (`feature/jd/eng-412-…` and `ENG-412` are ENG-412's; `eng-4120` isn't), in any case.
+
+## Resuming Claude after a restart
+
+Herdr keeps your terminals across a reboot or a restart of herdr-core, but each comes back as a plain shell: the Claude
+Code that ran there is gone. `cc-status` remembers which session each Claude terminal ran, and in which shell
+(`~/.config/herdr-app/data/cc-sessions/snapshot.json`, with the Mac's boot id). When a remembered terminal is back as a
+new, idle shell, the Inbox shows a RESTART item with its tabs: **Resume all** types
+`cd '<folder>' && claude --resume <session>` into each one that is still an idle shell and still has its conversation
+file; **Dismiss** forgets them. Quitting Claude yourself never counts. Check a resumed session's permission mode: it
+may come back in your default mode rather than the plan or auto mode it had.
 
 ## Task notes
 

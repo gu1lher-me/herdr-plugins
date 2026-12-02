@@ -1,8 +1,10 @@
-// Which Claude Code session runs in each terminal, and the model its last reply used. Pure, runnable in Node.
-// The chain, found without hooks (as dobraga/herdr-mods' dg-session-restore does): `hc get <terminal> --json`
-// gives the program in front and its process id; Claude Code keeps ~/.claude/sessions/<pid>.json with that
-// process's session id and folder; the session's transcript is ~/.claude/projects/<folder, dashed>/<id>.jsonl,
-// and each reply in it names its model.
+// Which Claude Code session runs in each terminal, the model its last reply used, and which sessions a restart
+// stopped. Pure, runnable in Node (tests/sessions.test.mjs).
+// The chain, found without hooks: `hc get <terminal> --json` gives the program in front and its process id;
+// Claude Code keeps ~/.claude/sessions/<pid>.json with that process's session id and folder; the session's
+// transcript is ~/.claude/projects/<folder, dashed>/<id>.jsonl, and each reply in it names its model.
+// isClaude, parseSession, projectDir, candidates, nextSnapshot, canSend, shellQuote and resumeLine are adapted from
+// dg-session-restore's restore.js in https://github.com/dobraga/herdr-mods (Apache License 2.0); see NOTICE.
 
 /** True when the program in front of an `hc get` result is Claude Code (its process title is its version). */
 export function isClaude(info) {
@@ -55,4 +57,68 @@ export function modelLabel(id) {
   m = /^claude-(\d+)(?:-(\d{1,2}))?-([a-z]+)(?:-\d{8})?$/.exec(s);
   if (m) return `${cap(m[3])} ${m[1]}${m[2] ? `.${m[2]}` : ""}`;
   return s;
+}
+
+// ---- session restore ----
+// Herdr keeps terminals across a reboot or a restart of herdr-core, but each comes back as a shell in its last
+// folder: the Claude Code that ran there is gone. The snapshot remembers, per terminal, the session it ran and
+// the shell it ran in ({ version: 1, sessions: { [address]: { sessionId, cwd, shellPid, bootId, where, savedAt } } }),
+// so a shell that's new (another process, or another boot) and idle where Claude ran is a stopped session.
+
+const CLAUDE_AGENTS = ["claude", "claude-code"];
+
+/** Terminals to look at: every one in the snapshot, plus the live local Claude ones (from `hc ls --all --json`). */
+export function candidates(rows, snapshot) {
+  const out = new Set(Object.keys(snapshot?.sessions ?? {}));
+  for (const r of rows ?? []) if (r.state === "live" && !String(r.address).includes("/") && CLAUDE_AGENTS.includes(r.agent)) out.add(r.address);
+  return [...out].sort();
+}
+
+/**
+ * One look. prev: the last snapshot or null; rows: `hc ls --all --json` terminals; gets: `hc get` per address;
+ * sessions: parsed sessions files by Claude pid. Returns the next snapshot and the stopped sessions.
+ * A terminal that's gone or finished is forgotten; one in any other state than live is kept as it was.
+ */
+export function nextSnapshot(prev, { rows, gets, sessions }, bootId, now) {
+  const old = prev?.sessions ?? {};
+  const byAddr = new Map((rows ?? []).map((r) => [r.address, r]));
+  const out = {}, lost = [];
+  for (const addr of candidates(rows, prev)) {
+    const p = old[addr], row = byAddr.get(addr);
+    if (!row || row.state === "finished") continue;
+    const info = gets?.[addr];
+    if (row.state !== "live" || !info) { if (p) out[addr] = p; continue; }
+    if (CLAUDE_AGENTS.includes(row.agent) && isClaude(info)) {
+      const s = sessions?.[String(info.foreground.pid)];
+      // Only terminals Herdr placed in a space come back after a restart.
+      if (!s?.sessionId || !info.labels?.["herdr.space"]) { if (p) out[addr] = p; continue; }
+      const e = { sessionId: s.sessionId, cwd: s.cwd || row.cwd || null, shellPid: info.pid, bootId: bootId ?? null,
+        where: info.labels?.where || row.where || null, savedAt: now };
+      if (p && ["sessionId", "cwd", "shellPid", "bootId", "where"].every((k) => p[k] === e[k])) e.savedAt = p.savedAt;
+      out[addr] = e;
+      continue;
+    }
+    if (!p) continue;
+    const newBoot = bootId != null && p.bootId != null && bootId !== p.bootId;
+    // Same boot, same shell, Claude gone: you quit it. Never offer that one back.
+    if (!newBoot && info.pid === p.shellPid) continue;
+    out[addr] = p;
+    if (info.foreground?.pid === info.pid) lost.push({ address: addr, sessionId: p.sessionId, cwd: p.cwd, where: p.where });
+  }
+  return { snapshot: { version: 1, sessions: out }, lost };
+}
+
+/** An `hc get` result safe to type into: live, with its shell in front (nothing else running). */
+export function canSend(info) {
+  return Boolean(info && info.state === "live" && info.foreground && info.foreground.pid === info.pid);
+}
+
+export function shellQuote(s) {
+  return "'" + String(s).replace(/'/g, "'\\''") + "'";
+}
+
+/** What to type into the restored shell; argv is how Herdr starts Claude Code (its known agent), ["claude"] by default. */
+export function resumeLine({ cwd, sessionId }, argv = ["claude"]) {
+  const word = (w) => (/^[A-Za-z0-9._\/=:@%+-]+$/.test(w) ? w : shellQuote(w));
+  return `cd ${shellQuote(cwd)} && command ${argv.map(word).join(" ")} --resume ${word(sessionId)}`;
 }

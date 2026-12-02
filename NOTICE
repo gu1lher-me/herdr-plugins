@@ -21,5 +21,16 @@ https://github.com/herdrdev/herdr-app), licensed under the Apache License, Versi
                                      Board, adds the Inbox, Jira and Tasks panels and the usage block,
                                      and shows cc-files in place of Herdr's Files panel.
 
+Parts are also adapted from dobraga/herdr-mods (https://github.com/dobraga/herdr-mods, Apache License 2.0):
+
+  mods/cc-status/sessions.js      <- dg-session-restore/mods/dg-session-restore/restore.js.
+                                     isClaude, parseSession, projectDir, candidates, nextSnapshot
+                                     (there `next`), canSend, shellQuote and resumeLine. Changes: the
+                                     candidates check needs no `hc get` results, local terminals only,
+                                     the herdr.space label is checked when recording, resumeLine takes
+                                     Herdr's command for Claude Code, and the model of a session's last
+                                     reply is read too (lastModel, modelLabel).
+  tests/restore.test.mjs          <- dg-session-restore/tests/restore.test.mjs, for the changes above.
+
 forks.json records which Herdr version each copied mod was last brought up to date with;
 `node scripts/check-forks.mjs` says which ones Herdr has changed since.

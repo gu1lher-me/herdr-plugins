@@ -1,4 +1,5 @@
-// One ranked list of what needs you: blocked and finished agents, Slack asks, failed CI, review requests.
+// One ranked list of what needs you: Claude sessions a restart stopped, blocked and finished agents, Slack asks,
+// failed CI, review requests.
 // Agents come live from Herdr; PRs (GitHub and Bitbucket), Slack and screen snippets from cc-status via shared state.
 
 import { View, div } from "gpui-kit";
@@ -73,6 +74,17 @@ export default class Inbox extends View {
     const snippets = shared("cc.snippets") ?? {};
     const gh = shared("cc.github") ?? {};
     const out = [];
+    // Claude sessions a reboot or a herdr-core restart stopped (cc-status finds them; see its sessions.js).
+    const restore = shared("cc.restore") ?? {}, lost = restore.lost ?? [];
+    if (lost.length) {
+      const act = (op) => setShared("cc.restore.action", { op, at: Date.now() });
+      out.push({ key: "restore", group: "agents", section: 0, kind: "RESTART", tone: "blocked", time: restore.since,
+        open: () => run("pane.focus", { terminal: lost[0].address }),
+        title: `${lost.length} session${lost.length === 1 ? "" : "s"} to resume`,
+        body: lost.map((l) => l.where || l.address).join(" · "),
+        actions: restore.busy ? [{ label: "Resuming…", run: () => {} }]
+          : [{ label: "Resume all", primary: true, run: () => act("resume") }, { label: "Dismiss", run: () => act("dismiss") }] });
+    }
     for (const a of agents()) {
       const focus = () => run("agent.focus", { terminal: a.address });
       const time = tabs.get(a.tab)?.changed_at;

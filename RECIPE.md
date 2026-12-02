@@ -78,6 +78,13 @@ usage bars.
   gives the program in front and its pid, `~/.claude/sessions/<pid>.json` its session id and folder, and the last
   non-sub-agent reply in `~/.claude/projects/<folder, non-alphanumerics dashed>/<id>.jsonl` its model (`tail -c` 256 KB,
   then 4 MB). A new session shows no model until its first reply.
+- Session restore (adapted from dobraga/herdr-mods' `dg-session-restore`): the same 15-second look keeps a snapshot
+  (`data/cc-sessions/snapshot.json`: per terminal its session, folder, shell pid, boot id from
+  `sysctl -n kern.bootsessionuuid`, and `where`) and publishes `cc.restore` with the stopped ones: a remembered terminal
+  that's live, idle (its shell in front) and either another shell pid or another boot. The same boot and shell with
+  Claude gone means you quit it: forgotten. A terminal that finished is forgotten; one not live, or a failed `hc ls`, keeps
+  what's there. The Inbox's Resume all / Dismiss set `cc.restore.action` (`herdr-app do cc-status.resume` does Resume
+  too); looks and actions take turns on one queue. Rules in `sessions.js` (`nextSnapshot`), tested in `tests/`.
 - `cc-tabs` is Herdr's `tabs` (copied at 0.1.15, brought up to date with 0.1.18) with the Inbox, Jira, Tasks, Files
   and Changes buttons, the Terminals | Board switch, the Inbox count and each tab's Jira issue. From 0.1.18 it has
   tab names that follow the agent's live title and one tab per wheel notch or short touchpad swipe.

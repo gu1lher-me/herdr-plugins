@@ -2,7 +2,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { spaces, agents, panes, theme, run, exec, hc, keys, window, shared, setShared, home, appHome, notify, nextCommand, layout, openOverlay } from "herdr";
+import { spaces, agents, panes, theme, run, exec, hc, keys, window, shared, setShared, home, appHome, notify, nextCommand, layout, openOverlay, knownAgents } from "herdr";
 import { SLACK_TIMEOUT, SLACK_TOOLS, SLACK_SCHEMA, slackPrompt, loadState, saveState, merge, apply, publish } from "./slack.js";
 import { STANDUP_TIMEOUT, STANDUP_TOOLS, STANDUP_SCHEMA, ASK_SCHEMA, windowFor, gatherLocal, standupPrompt, standupSlot,
   toBullets, toText, remember, applyEdit, askPrompt, applyAsk } from "./standup.js";
@@ -13,7 +13,7 @@ import { JIRA_CONNECTOR, JIRA_TIMEOUT, JIRA_READ, JIRA_WRITE, searchPrompt, move
 import { jiraApiClient } from "./jira-api.js";
 import { bitbucketClient, bitbucketRemote } from "./bitbucket.js";
 import { localRepos, standupJql } from "./standup.js";
-import { isClaude, parseSession, projectDir, lastModel, modelLabel } from "./sessions.js";
+import { isClaude, parseSession, projectDir, lastModel, modelLabel, candidates, nextSnapshot, canSend, resumeLine } from "./sessions.js";
 
 // Claude Code lists connectors that need a sign-in here: a free way to know Jira or Slack isn't connected
 // before paying for a run that would find out. Not an official interface, so it's only a hint.
@@ -87,6 +87,14 @@ export default class CcStatus extends View {
     this.settings = withDefaults({});
     this.settingsPath = `${appHome()}/command-center.json`;
     this.handled.settings = shared("cc.settings.update")?.at ?? 0;
+    this.handled.restore = shared("cc.restore.action")?.at ?? 0;
+    this.snapshotPath = `${appHome()}/data/cc-sessions/snapshot.json`;
+    this.resumed = new Map(); // address -> until when a just-resumed one stays off the list (ms)
+    this.claudeArgv = ["claude"];
+    cx.spawn(async () => {
+      const found = (await knownAgents().catch(() => [])).find((a) => a.key === "claude");
+      if (found?.run?.length) this.claudeArgv = found.run;
+    });
     // Settings first, then what the last sweep saved (dropping a "running" left by a build replaced mid-sweep).
     // Only then the first tick: before this, the schedule would think Slack was never swept.
     cx.spawn(async (cx) => {
@@ -110,6 +118,7 @@ export default class CcStatus extends View {
         if (c === "slack") this.slack(cx, true);
         if (c === "standup") this.standup(cx);
         if (c === "usage") this.usage(cx, true);
+        if (c === "resume") this.inSessions(cx, () => this.resumeAll());
         if (c === "settings") openOverlay({ mod: "cc-settings", kind: "dialog", width: 640, height: 0.85 });
         cx.notify();
       }
@@ -190,32 +199,132 @@ export default class CcStatus extends View {
     if (demo.standup) { this.su = ago(demo.standup); this.publishStandup({ running: false, asking: false }); }
   }
 
-  // Which Claude Code session each local Claude terminal runs, and its last reply's model, into shared
-  // "cc.sessions" ({ [address]: { sessionId, cwd, pid, model, label } }); see sessions.js. One `hc get` per Claude
-  // terminal, its sessions file, and the end of its transcript (`tail -c`, wider when a long last line hides it).
+  // Claude Code sessions, from one look every 15 seconds: `hc ls`, then for each local Claude terminal (and each one
+  // the snapshot remembers) `hc get`, its ~/.claude/sessions/<pid>.json and the end of its transcript. Publishes
+  // "cc.sessions" ({ [address]: { sessionId, cwd, pid, model, label } }) and "cc.restore" (sessions a reboot or a
+  // herdr-core restart stopped: { lost: [{ address, sessionId, cwd, where }], since, busy }, for the Inbox), and keeps
+  // the snapshot in data/cc-sessions/snapshot.json. The rules are in sessions.js.
   sessions(cx) {
-    if (this.settings.demo || this.sessionsBusy) return;
-    this.sessionsBusy = true;
-    cx.spawn(async () => {
-      const out = {};
-      try {
-        for (const a of agents()) {
-          if (a.address.includes("/") || a.app !== "claude-code") continue;
-          const g = await hc(["get", a.address, "--json"]).catch(() => null);
-          let info = null;
-          try { info = g?.code === 0 ? JSON.parse(g.stdout) : null; } catch { /* half-written: next time */ }
-          if (!isClaude(info)) continue;
-          const s = parseSession(await fs.readFile(`${home()}/.claude/sessions/${info.foreground.pid}.json`, "utf8").catch(() => ""));
-          if (!s) continue;
-          const cwd = s.cwd ?? info.cwd ?? null;
-          const model = cwd ? await this.transcriptModel(`${home()}/.claude/projects/${projectDir(cwd)}/${s.sessionId}.jsonl`) : null;
-          out[a.address] = { sessionId: s.sessionId, cwd, pid: info.foreground.pid, model, label: modelLabel(model) };
+    if (this.settings.demo || this.sessionsQueued) return;
+    this.sessionsQueued = true;
+    this.inSessions(cx, async () => { this.sessionsQueued = false; await this.lookAtSessions(); });
+  }
+
+  // Looks, Resume and Dismiss take turns, so none works from a snapshot another is changing.
+  inSessions(cx, fn) {
+    const mine = (this.sessionsQueue ?? Promise.resolve()).then(fn).catch((e) => console.log(`cc-status sessions: ${e?.message ?? e}`));
+    this.sessionsQueue = mine;
+    cx.spawn(async (cx) => { await mine; cx.notify(); });
+  }
+
+  async hcGet(address) {
+    const g = await hc(["get", address, "--json"]).catch(() => null);
+    try { return g?.code === 0 ? JSON.parse(g.stdout) : null; } catch { return null; }
+  }
+
+  async lookAtSessions() {
+    if (!this.snapshot) {
+      try { this.savedSnapshot = await fs.readFile(this.snapshotPath, "utf8"); } catch { this.savedSnapshot = null; }
+      try { const o = JSON.parse(this.savedSnapshot); if (o?.version === 1 && o.sessions) this.snapshot = o; } catch { /* none yet */ }
+      this.snapshot ??= { version: 1, sessions: {} };
+      const b = await exec("sysctl", ["-n", "kern.bootsessionuuid"]).catch(() => null);
+      this.bootId = b?.code === 0 && b.stdout.trim() ? b.stdout.trim() : null;
+    }
+    // Any failure to list skips this look: nothing is forgotten on a bad read.
+    const ls = await hc(["ls", "--all", "--json"]).catch(() => null);
+    let rows = null;
+    try { rows = ls?.code === 0 ? JSON.parse(ls.stdout).terminals : null; } catch { /* skip */ }
+    if (!Array.isArray(rows)) return;
+    const live = new Set(rows.filter((r) => r.state === "live").map((r) => r.address));
+    const gets = {}, procs = {}, out = {};
+    for (const address of candidates(rows, this.snapshot)) {
+      if (!live.has(address)) continue;
+      const info = await this.hcGet(address);
+      if (!info) continue;
+      gets[address] = info;
+      if (!isClaude(info)) continue;
+      const s = parseSession(await fs.readFile(`${home()}/.claude/sessions/${info.foreground.pid}.json`, "utf8").catch(() => ""));
+      if (!s) continue;
+      procs[info.foreground.pid] = s;
+      const cwd = s.cwd ?? info.cwd ?? null;
+      const model = cwd ? await this.transcriptModel(this.transcriptPath(cwd, s.sessionId)) : null;
+      out[address] = { sessionId: s.sessionId, cwd, pid: info.foreground.pid, model, label: modelLabel(model) };
+    }
+    if (!same(out, shared("cc.sessions"))) setShared("cc.sessions", out);
+    const { snapshot, lost } = nextSnapshot(this.snapshot, { rows, gets, sessions: procs }, this.bootId, Date.now());
+    this.snapshot = snapshot;
+    this.lost = lost;
+    await this.saveSnapshot();
+    this.publishRestore();
+  }
+
+  transcriptPath(cwd, sessionId) {
+    return `${home()}/.claude/projects/${projectDir(cwd)}/${sessionId}.jsonl`;
+  }
+
+  async saveSnapshot() {
+    if (!this.snapshot) return;
+    const text = JSON.stringify(this.snapshot, null, 2) + "\n";
+    if (text === this.savedSnapshot) return;
+    await fs.mkdir(this.snapshotPath.replace(/\/[^/]+$/, ""), { recursive: true });
+    await fs.writeFile(this.snapshotPath, text);
+    this.savedSnapshot = text;
+  }
+
+  // Stopped sessions for the Inbox; one just resumed stays off the list until Claude shows in front again.
+  publishRestore() {
+    const now = Date.now();
+    for (const [a, until] of this.resumed) if (until <= now) this.resumed.delete(a);
+    const lost = (this.lost ?? []).filter((l) => !this.resumed.has(l.address));
+    const prev = shared("cc.restore") ?? {};
+    const next = { lost, since: lost.length ? (prev.lost?.length ? prev.since : now) : null, busy: Boolean(this.restoring) };
+    if (!same(next, prev)) setShared("cc.restore", next);
+  }
+
+  // Types `cd <folder> && claude --resume <id>` into each stopped session's shell, if it's still an idle shell
+  // and the transcript is still there.
+  async resumeAll() {
+    const todo = (this.lost ?? []).filter((l) => !this.resumed.has(l.address));
+    if (!todo.length) return;
+    this.restoring = true;
+    this.publishRestore();
+    let done = 0;
+    try {
+      for (const l of todo) {
+        const name = l.where || l.address;
+        try {
+          if (!l.cwd) { notify({ title: `No folder recorded for ${name}`, level: "warning" }); continue; }
+          if (!canSend(await this.hcGet(l.address))) { notify({ title: `${name} is busy, so it was left alone`, level: "warning" }); continue; }
+          const t = await exec("test", ["-s", this.transcriptPath(l.cwd, l.sessionId)]).catch(() => null);
+          if (t?.code !== 0) {
+            notify({ title: `Nothing to resume in ${name}`, body: "Its conversation file is gone.", level: "warning" });
+            delete this.snapshot.sessions[l.address];
+            this.lost = this.lost.filter((x) => x.address !== l.address);
+            continue;
+          }
+          const r = await hc(["send", l.address, resumeLine(l, this.claudeArgv)]);
+          if (r.code !== 0) throw new Error(r.stderr || r.stdout);
+          this.resumed.set(l.address, Date.now() + 60_000);
+          done++;
+        } catch (e) {
+          notify({ title: `Could not resume ${name}`, body: String(e?.message ?? e).slice(0, 160), level: "error" });
         }
-        if (!same(out, shared("cc.sessions"))) setShared("cc.sessions", out);
-      } finally {
-        this.sessionsBusy = false;
       }
-    });
+      if (done) notify({ title: `Resumed ${done} Claude session${done === 1 ? "" : "s"}`, level: "success" });
+    } finally {
+      this.restoring = false;
+      await this.saveSnapshot();
+      this.publishRestore();
+    }
+  }
+
+  // Forgets the stopped sessions: they won't be offered again.
+  async dismissAll() {
+    if (!this.snapshot) return;
+    for (const l of this.lost ?? []) delete this.snapshot.sessions[l.address];
+    this.lost = [];
+    await this.saveSnapshot();
+    this.publishRestore();
   }
 
   async transcriptModel(file) {
@@ -530,6 +639,11 @@ export default class CcStatus extends View {
     if (streq > this.handled.standup) { this.handled.standup = streq; this.standup(cx); }
     const sua = shared("cc.standup.action");
     if (sua?.at > this.handled.standupAction) { this.handled.standupAction = sua.at; this.standupAction(cx, sua); }
+    const ra = shared("cc.restore.action");
+    if (ra?.at > this.handled.restore) {
+      this.handled.restore = ra.at;
+      this.inSessions(cx, () => (ra.op === "resume" ? this.resumeAll() : ra.op === "dismiss" ? this.dismissAll() : null));
+    }
     const sreq = shared("cc.slack.request") ?? 0, sact = shared("cc.slack.action");
     if (sreq > this.handled.slackRequest) { this.handled.slackRequest = sreq; this.slack(cx, true); }
     if (sact?.at > this.handled.slackAction) {

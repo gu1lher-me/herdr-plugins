@@ -50,6 +50,7 @@ function hasKey(branch, key) {
 
 // Keep in step with cc-inbox's sections.
 const inboxCount = () =>
+  ((shared("cc.restore")?.lost ?? []).length ? 1 : 0) +
   agents().filter((a) => a.status === "blocked" || a.status === "done").length +
   (shared("cc.github")?.prs ?? []).filter((p) => p.ci === "fail").length +
   (shared("cc.github")?.reviews ?? []).length +
