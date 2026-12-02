@@ -85,6 +85,15 @@ usage bars.
   Claude gone means you quit it: forgotten. A terminal that finished is forgotten; one not live, or a failed `hc ls`, keeps
   what's there. The Inbox's Resume all / Dismiss set `cc.restore.action` (`herdr-app do cc-status.resume` does Resume
   too); looks and actions take turns on one queue. Rules in `sessions.js` (`nextSnapshot`), tested in `tests/`.
+- Answers from the Inbox (adapted from dobraga/herdr-mods' `dg-inbox` `asks.js`, Claude Code only): `cc-status` reads a
+  blocked agent's screen (`hc read --lines 0`) when it blocks and when its `seq` changes, and publishes the dialog in
+  `cc.asks` (`asks.js` `parseDialog`: numbered options above a live footer or cursor, the question, up to three lines of
+  context without Claude Code's dotted lines and tips, its own "Type something" / "Chat about this" rows dropped,
+  "(Recommended)", multi-select boxes, the several-questions tab bar). A click sets `cc.asks.answer`
+  `{ address, id, option | checked, at }`; `cc-status` reads the screen again, presses `hc keys` (the option's number;
+  for boxes, the ones that differ, then `right`) only if `dialogId` still matches, and calls it delivered when the
+  dialog goes or the next one shows within 8 seconds; else the card says to answer in the terminal. Free text, error
+  cards and other agents' dialogs aren't handled: those rows keep the snippet. Real screens in `tests/fixtures/`.
 - `cc-tabs` is Herdr's `tabs` (copied at 0.1.15, brought up to date with 0.1.18) with the Inbox, Jira, Tasks, Files
   and Changes buttons, the Terminals | Board switch, the Inbox count and each tab's Jira issue. From 0.1.18 it has
   tab names that follow the agent's live title and one tab per wheel notch or short touchpad swipe.

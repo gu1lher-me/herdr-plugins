@@ -31,6 +31,15 @@ Parts are also adapted from dobraga/herdr-mods (https://github.com/dobraga/herdr
                                      Herdr's command for Claude Code, and the model of a session's last
                                      reply is read too (lastModel, modelLabel).
   tests/restore.test.mjs          <- dg-session-restore/tests/restore.test.mjs, for the changes above.
+  mods/cc-status/asks.js          <- dg-inbox/mods/dg-inbox/asks.js.
+                                     parseDialog, cleanOptions, dialogId, hash and answerPlan, for
+                                     Claude Code only. Changes: no Antigravity dialogs, free text, stop
+                                     errors or model-read messages; Claude Code's dotted lines and tips
+                                     are left out of the context; answerPlan takes the dialog and
+                                     refuses an option it doesn't have.
+  tests/asks.test.mjs             <- dg-inbox/tests/inbox.test.mjs (its dialog tests).
+  tests/fixtures/askuserquestion.txt, multiselect.txt, multiselect-empty.txt
+                                  <- dg-inbox/tests/fixture-*.txt (Claude Code screens).
 
 forks.json records which Herdr version each copied mod was last brought up to date with;
 `node scripts/check-forks.mjs` says which ones Herdr has changed since.

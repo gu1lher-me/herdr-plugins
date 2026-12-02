@@ -1,0 +1,117 @@
+
+
+
+❯ This is a UI test. Do not read or change any files. Use the AskUserQuestion tool once to ask me: 'Which colour should the test use?' with three options: 'Red' (mark it as recommended), 'Green',
+  'Blue'. After I answer, reply with only the colour I picked.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ Colour
+
+Which colour should the test use?
+
+❯ 1. Red (Recommended)
+     Use red for the test.
+  2. Green
+     Use green for the test.
+  3. Blue
+     Use blue for the test.
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

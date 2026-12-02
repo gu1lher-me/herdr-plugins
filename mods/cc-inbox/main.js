@@ -35,6 +35,7 @@ export default class Inbox extends View {
   init(_props, cx) {
     this.claude = ["claude"];
     this.showTicked = false;
+    this.picks = new Map(); // "<address> <dialog id>" -> the boxes ticked on a multi-select card
     cx.timer.every(60_000, (cx) => cx.notify());
     cx.spawn(async () => {
       const found = (await knownAgents().catch(() => [])).find((a) => a.key === "claude");
@@ -69,9 +70,31 @@ export default class Inbox extends View {
     }));
   }
 
+  // A blocked Claude Code agent's dialog (cc-status reads it: "cc.asks") as buttons: each option, or for a
+  // multi-select its boxes and Next. cc-status presses the keys only if that dialog is still on screen.
+  askItem(a, ask, base) {
+    const answer = (fields) => setShared("cc.asks.answer", { address: a.address, id: ask.id, ...fields, at: Date.now() });
+    const step = ask.tabs?.length > 1 ? `Question ${Math.min(ask.tabs.filter((t) => t.done).length + 1, ask.tabs.length)} of ${ask.tabs.length}` : null;
+    const item = { ...base, kind: ask.kind === "APPROVAL" ? "APPROVAL" : "QUESTION", body: ask.question,
+      note: [step, ask.context].filter(Boolean).join("\n"), error: ask.state === "failed" ? ask.error : null };
+    if (ask.state === "sending") return { ...item, actions: [{ label: "Sending…", run: () => {} }] };
+    if (ask.checkbox) {
+      const key = `${a.address} ${ask.id}`;
+      if (!this.picks.has(key)) this.picks.set(key, new Set(ask.options.filter((o) => o.checked).map((o) => o.n)));
+      const picked = this.picks.get(key);
+      return { ...item, actions: [
+        ...ask.options.map((o) => ({ label: `${picked.has(o.n) ? "☑" : "☐"} ${o.label}`, tip: o.desc,
+          run: () => { picked.has(o.n) ? picked.delete(o.n) : picked.add(o.n); } })),
+        { label: "Next", primary: true, run: () => answer({ checked: [...picked] }) }] };
+    }
+    return { ...item, actions: ask.options.map((o) => ({ label: o.label, primary: o.recommended, tip: [o.label.length > 40 ? o.label : "", o.desc].filter(Boolean).join("\n") || null,
+      run: () => answer({ option: o.n }) })) };
+  }
+
   items() {
     const tabs = new Map(spaces().flatMap((s) => s.tabs.map((t) => [t.id, t])));
-    const snippets = shared("cc.snippets") ?? {};
+    const snippets = shared("cc.snippets") ?? {}, asks = shared("cc.asks") ?? {};
+    for (const k of [...this.picks.keys()]) if (!Object.entries(asks).some(([addr, q]) => k === `${addr} ${q.id}`)) this.picks.delete(k);
     const gh = shared("cc.github") ?? {};
     const out = [];
     // Claude sessions a reboot or a herdr-core restart stopped (cc-status finds them; see its sessions.js).
@@ -89,8 +112,9 @@ export default class Inbox extends View {
       const focus = () => run("agent.focus", { terminal: a.address });
       const time = tabs.get(a.tab)?.changed_at;
       if (a.status === "blocked") {
-        out.push({ key: `a-${a.address}`, group: "agents", section: 0, kind: "AGENT", tone: "blocked", time, open: focus,
-          title: `${a.space_name} · ${a.tab_name}`, body: snippets[a.address] || "Waiting for you", actions: [] });
+        const base = { key: `a-${a.address}`, group: "agents", section: 0, kind: "AGENT", tone: "blocked", time, open: focus,
+          title: `${a.space_name} · ${a.tab_name}`, body: snippets[a.address] || "Waiting for you", actions: [] };
+        out.push(asks[a.address] && a.app === "claude-code" ? this.askItem(a, asks[a.address], base) : base);
       } else if (a.status === "done") {
         out.push({ key: `a-${a.address}`, group: "agents", section: 1, kind: "DONE", tone: "done", time, open: focus,
           title: `${a.space_name} · ${a.tab_name} finished`, body: a.title || a.program?.name || "", actions: [] });
@@ -132,17 +156,21 @@ export default class Inbox extends View {
 
     const button = (a, key) => div().id(key).px(9).py(3).rounded(5).text_size(11.5).font_medium().border_1()
       .border_color(a.primary ? t.solid : t.border).bg(a.primary ? t.solid : t.raised).text_color(a.primary ? t.solid_foreground : t.foreground)
-      .hover((s) => s.opacity(0.85)).on_mouse_down("left", stop)
+      .max_w_full().truncate()
+      .hover((s) => s.opacity(0.85)).on_mouse_down("left", stop).when(Boolean(a.tip), (el) => el.tooltip(a.tip))
       .on_click((_e, cx) => { cx.stop_propagation(); a.run(); cx.notify(); }).child(a.label);
 
     const row = (i) => h_flex().id(i.key).w_full().px(14).py(9).gap(10).items_start().border_b(1).border_color(t.border)
       .hover((s) => s.bg(t.hover)).on_click(() => i.open()).opacity(i.ticked ? 0.6 : 1)
-      .child(div().w(50).flex_none().mt(1).py(2).rounded(4).bg(t.raised).text_color(t[i.tone] ?? t.muted).text_size(10).font_semibold().text_center().child(i.kind))
+      .child(div().w(62).flex_none().mt(1).py(2).rounded(4).bg(t.raised).text_color(t[i.tone] ?? t.muted).text_size(10).font_semibold().text_center().child(i.kind))
       .child(v_flex().flex_1().min_w(0).gap(3)
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).truncate().font_medium().child(i.title))
           .child(div().flex_none().text_size(11).text_color(t.dim).child(since(i.time))))
-        .when(Boolean(i.body), (el) => el.child(div().text_size(12).text_color(t.muted).child(i.body)))
+        // What a dialog is about (the command, the earlier answers), above its question.
+        .when(Boolean(i.note), (el) => el.child(v_flex().gap(1).text_size(11.5).text_color(t.dim).children(i.note.split("\n").map((l) => div().child(l)))))
+        .when(Boolean(i.body), (el) => el.child(div().text_size(12).text_color(i.note ? t.foreground : t.muted).child(i.body)))
+        .when(Boolean(i.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(i.error)))
         .when(i.actions.length > 0, (el) => el.child(h_flex().mt(4).gap(6).flex_wrap().children(i.actions.map((a, n) => button(a, `${i.key}-b${n}`))))));
 
     const heading = (name) => div().px(14).pt(10).pb(4).text_size(11).font_medium().text_color(t.dim).child(name);

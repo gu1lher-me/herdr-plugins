@@ -14,6 +14,7 @@ import { jiraApiClient } from "./jira-api.js";
 import { bitbucketClient, bitbucketRemote } from "./bitbucket.js";
 import { localRepos, standupJql } from "./standup.js";
 import { isClaude, parseSession, projectDir, lastModel, modelLabel, candidates, nextSnapshot, canSend, resumeLine } from "./sessions.js";
+import { parseDialog, dialogId, answerPlan } from "./asks.js";
 
 // Claude Code lists connectors that need a sign-in here: a free way to know Jira or Slack isn't connected
 // before paying for a run that would find out. Not an official interface, so it's only a hint.
@@ -65,6 +66,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export default class CcStatus extends View {
   init(_props, cx) {
+    this.cx = cx;
     this.roots = {};
     this.remotes = {};
     this.busy = false;
@@ -88,6 +90,8 @@ export default class CcStatus extends View {
     this.settingsPath = `${appHome()}/command-center.json`;
     this.handled.settings = shared("cc.settings.update")?.at ?? 0;
     this.handled.restore = shared("cc.restore.action")?.at ?? 0;
+    this.handled.answer = shared("cc.asks.answer")?.at ?? 0;
+    this.screenSeq = new Map(); // address -> the agent's seq when its screen was last read
     this.snapshotPath = `${appHome()}/data/cc-sessions/snapshot.json`;
     this.resumed = new Map(); // address -> until when a just-resumed one stays off the list (ms)
     this.claudeArgv = ["claude"];
@@ -639,6 +643,11 @@ export default class CcStatus extends View {
     if (streq > this.handled.standup) { this.handled.standup = streq; this.standup(cx); }
     const sua = shared("cc.standup.action");
     if (sua?.at > this.handled.standupAction) { this.handled.standupAction = sua.at; this.standupAction(cx, sua); }
+    const ans = shared("cc.asks.answer");
+    if (ans?.at > this.handled.answer) {
+      this.handled.answer = ans.at;
+      cx.spawn(async (cx) => { await this.answerAsk(ans).catch((e) => console.log(`cc-status answer: ${e?.message ?? e}`)); cx.notify(); });
+    }
     const ra = shared("cc.restore.action");
     if (ra?.at > this.handled.restore) {
       this.handled.restore = ra.at;
@@ -777,21 +786,81 @@ export default class CcStatus extends View {
     });
   }
 
-  // Reads a blocked agent's screen once per blocked spell; drops agents that moved on.
+  // Reads a blocked agent's screen when it blocks, and again when it changes while blocked (its seq), for the Inbox:
+  // a snippet for every agent ("cc.snippets") and, for Claude Code, the dialog it shows ("cc.asks", see asks.js).
+  // Drops agents that moved on.
   syncSnippets(cx) {
-    const blocked = new Set(agents().filter((a) => a.status === "blocked").map((a) => a.address));
-    const stored = shared("cc.snippets") ?? {};
-    const kept = Object.fromEntries(Object.entries(stored).filter(([k]) => blocked.has(k)));
-    if (!same(kept, stored)) setShared("cc.snippets", kept);
-    for (const address of blocked) {
-      if (address in kept || this.reading.has(address)) continue;
-      this.reading.add(address);
+    const blocked = agents().filter((a) => a.status === "blocked");
+    const here = new Set(blocked.map((a) => a.address));
+    const keep = (key) => {
+      const stored = shared(key) ?? {}, kept = Object.fromEntries(Object.entries(stored).filter(([k]) => here.has(k)));
+      if (!same(kept, stored)) setShared(key, kept);
+    };
+    keep("cc.snippets");
+    keep("cc.asks");
+    for (const k of [...this.screenSeq.keys()]) if (!here.has(k)) this.screenSeq.delete(k);
+    for (const a of blocked) {
+      if (this.screenSeq.get(a.address) === a.seq || this.reading.has(a.address)) continue;
+      this.screenSeq.set(a.address, a.seq);
+      this.reading.add(a.address);
       cx.spawn(async () => {
-        const r = await hc(["read", address, "--lines", "0"]).catch(() => null);
-        this.reading.delete(address);
-        if (r?.code === 0) setShared("cc.snippets", { ...(shared("cc.snippets") ?? {}), [address]: snippet(r.stdout) });
+        try { await this.readScreen(a); } finally { this.reading.delete(a.address); }
       });
     }
+  }
+
+  // The dialog on an agent's screen (null for none, or for agents other than Claude Code); published unless told not to.
+  async readScreen(a, publish = true) {
+    const r = await hc(["read", a.address, "--lines", "0"]).catch(() => null);
+    if (r?.code !== 0) return undefined;
+    const d = a.app === "claude-code" ? parseDialog(r.stdout) : null;
+    if (publish) {
+      setShared("cc.snippets", { ...(shared("cc.snippets") ?? {}), [a.address]: snippet(r.stdout) });
+      this.publishAsk(a.address, d);
+    }
+    return d;
+  }
+
+  publishAsk(address, d, extra = {}) {
+    const asks = { ...(shared("cc.asks") ?? {}) };
+    if (d) asks[address] = { ...d, id: dialogId(d), state: "open", error: null, ...extra };
+    else delete asks[address];
+    if (!same(asks, shared("cc.asks"))) setShared("cc.asks", asks);
+  }
+
+  sleep(ms) { return new Promise((r) => this.cx.timer.after(ms, () => r())); }
+
+  // An answer clicked in the Inbox ("cc.asks.answer": { address, id, option | checked | nav, at }). Keys are pressed
+  // only if the agent still shows that same dialog: the screen is read again first, and a different one is shown
+  // instead of answered. Delivered when the dialog goes or the next one of a set shows; else the card says so.
+  async answerAsk(answer) {
+    // The regular reads leave this agent alone meanwhile, so they don't show the card as open again mid-answer.
+    if (this.reading.has(answer.address)) return;
+    this.reading.add(answer.address);
+    try { await this.deliver(answer); } finally { this.reading.delete(answer.address); }
+  }
+
+  async deliver({ address, id, option, checked, nav }) {
+    const now = () => agents().find((x) => x.address === address);
+    const a = now();
+    if (!a || a.status !== "blocked" || a.app !== "claude-code") { this.publishAsk(address, null); return; }
+    const d = await this.readScreen(a);
+    if (!d || dialogId(d) !== id) return;
+    const plan = answerPlan(d, { option, checked, nav });
+    if (!plan) return;
+    this.publishAsk(address, d, { state: "sending" });
+    const r = await hc(["keys", address, ...plan.keys]).catch((e) => ({ code: 1, stderr: String(e?.message ?? e) }));
+    if (r.code !== 0) { this.publishAsk(address, d, { state: "failed", error: `Couldn't press the keys: ${(r.stderr || r.stdout || "").trim().slice(0, 120)}` }); return; }
+    for (let waited = 0; waited < (nav ? 1500 : 8000); waited += 150) {
+      await this.sleep(150);
+      const b = now();
+      if (!b || b.status !== "blocked") { this.publishAsk(address, null); return; }
+      const next = await this.readScreen(b, false);
+      if (next !== undefined && dialogId(next) !== id) { await this.readScreen(b); this.screenSeq.set(address, b.seq); return; }
+    }
+    // Back on the first question or Next on the last changes nothing: the card simply stays.
+    if (nav) this.publishAsk(address, d);
+    else this.publishAsk(address, d, { state: "failed", error: "Not delivered: the agent didn't react. Answer it in the terminal." });
   }
 
   hint() {
