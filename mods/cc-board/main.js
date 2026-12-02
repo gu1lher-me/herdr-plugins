@@ -131,7 +131,7 @@ export default class Board extends View {
       if (c.tab) actions.push(button(`open-${c.key}`, "Open", false, () => this.openTerminal(c)));
       if (c.pr?.ci === "fail") actions.push(button(`fix-${c.key}`, "Fix CI", true, () => this.fixCi(c)));
       if (c.pr) actions.push(button(`pr-${c.key}`, `PR #${c.pr.number}`, false, () => exec("open", [c.pr.url])));
-      if (!c.tab && c.issue) actions.push(button(`start-${c.key}`, "Start", true, () => openOverlay({ mod: "cc-start", kind: "dialog", width: 640, props: { issue: c.issue } })));
+      if (!c.tab && c.issue) actions.push(button(`start-${c.key}`, "Start", true, () => openOverlay({ mod: "cc-start", kind: "dialog", width: 640, height: 0.85, props: { issue: c.issue } })));
       if (c.issue) actions.push(button(`jira-${c.key}`, "Jira", false, () => exec("open", [c.issue.url])));
       return v_flex().id(c.key).w_full().p(10).gap(6).rounded(8).bg(t.background).border_1()
         .border_color(selected ? t.accent : c.column === "needs" ? t.blocked : t.border)

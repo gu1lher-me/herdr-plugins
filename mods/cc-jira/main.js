@@ -90,7 +90,7 @@ export default class Jira extends View {
           .child(div().flex_1().min_w(0).truncate().font_medium().child(i.title))
           .when(Boolean(pri), (el) => el.child(div().flex_none().text_size(11).text_color(t[pri[1]]).child(pri[0])))
           .when(!link, (el) => el.child(button(`start-${i.identifier}`, "Start", true,
-            () => openOverlay({ mod: "cc-start", kind: "dialog", width: 640, props: { issue: i } }))))
+            () => openOverlay({ mod: "cc-start", kind: "dialog", width: 640, height: 0.85, props: { issue: i } }))))
           .when(Boolean(link), (el) => el.child(button(`open-${i.identifier}`, "Jira", false, () => exec("open", [i.url])))))
         .when(Boolean(link), (el) => el.child(h_flex().gap(8).items_center().text_size(11.5).text_color(t.muted)
           .child(dot(link.tab.status))
