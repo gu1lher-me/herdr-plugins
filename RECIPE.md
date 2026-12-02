@@ -65,14 +65,19 @@ usage bars.
 
 ## Built from
 
-- `layouts/command-center.json`: Herdr's `main` tree with `tabs` → `cc-tabs`, `status` → `cc-status`, the `main`
+- `layouts/command-center.json`: Herdr's `main` tree with `tabs` → `cc-tabs`, `agents` → `cc-agents`, `status` → `cc-status`, the `main`
   tab block wrapped in a `stack` `center` with a `board` block (`cc-board`), `panel-body` children `inbox`
   (`cc-inbox`), `jira` (`cc-jira`), `tasks` (`cc-tasks`), `files` (`cc-files`), `changes`, and a `usage` block (`cc-usage`)
-  before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `agents`, `pane`, `changes`,
+  before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `pane`, `changes`,
   `worktree`, `menu`, `new-menu`.
 - `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
   this year `Nov 25`, older `Nov 2024`; the full date on hover), from one `stat` per listed folder (GNU `-c %Y`,
   else BSD `-f %m`; no dates when the line count doesn't match the files).
+- `cc-agents` is Herdr's `agents` (0.1.18) with a Claude Code agent's model before its time, from shared `cc.sessions`.
+  `cc-status` fills that every 15 seconds without hooks (`sessions.js`, tested in `tests/`): `hc get <terminal> --json`
+  gives the program in front and its pid, `~/.claude/sessions/<pid>.json` its session id and folder, and the last
+  non-sub-agent reply in `~/.claude/projects/<folder, non-alphanumerics dashed>/<id>.jsonl` its model (`tail -c` 256 KB,
+  then 4 MB). A new session shows no model until its first reply.
 - `cc-tabs` is Herdr's `tabs` (copied at 0.1.15, brought up to date with 0.1.18) with the Inbox, Jira, Tasks, Files
   and Changes buttons, the Terminals | Board switch, the Inbox count and each tab's Jira issue. From 0.1.18 it has
   tab names that follow the agent's live title and one tab per wheel notch or short touchpad swipe.
@@ -122,7 +127,7 @@ usage bars.
 
 ## Done when
 
-- `node install.mjs` prints `ok` for all twelve `cc-*` mods and `herdr-app status` shows no errors.
+- `node install.mjs` prints `ok` for all thirteen `cc-*` mods and `node --test tests/` passes and `herdr-app status` shows no errors.
 - `node scripts/preview.mjs` saves `preview.png` and `docs/board.png` showing the Inbox with five items and the
   Board with six cards, Tasks showing ENG-412's goal, plan, decisions, three changed files and two commits.
 - ⌘⌥2 shows the Board and ⌘⌥1 the terminals; ⌘⌥I/J/T switch the panel.

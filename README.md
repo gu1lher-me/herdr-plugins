@@ -35,7 +35,7 @@ it installed itself (marked `.cc-managed`), and binds ⌘⌥1 and ⌘⌥2 (Termi
 Jira, Tasks) in `keys.json`, leaving any key you already use. Over an install of the Linear version it removes
 `cc-linear` and its ⌘⌥L binding.
 
-`cc-files` and `cc-tabs` are copies of Herdr's own `files` and `tabs` mods. `forks.json` records which Herdr version
+`cc-agents`, `cc-files` and `cc-tabs` are copies of Herdr's own `agents`, `files` and `tabs` mods. `forks.json` records which Herdr version
 each was last brought up to date with, and `node scripts/check-forks.mjs` (also run at the end of every install) says
 which ones Herdr has changed since. After merging Herdr's changes into a copy, run
 `node scripts/check-forks.mjs --sync <mod>`.
@@ -97,18 +97,20 @@ paying to fail; a free check of Claude Code's own "needs sign-in" list catches m
 | `cc-jira` | side panel | Your open Jira issues by status, backlog included, each linked to the space and tab on its branch, with agent status and PR checks; Start on unlinked ones |
 | `cc-start` | dialog | Start from issue: a new worktree on a branch named by your pattern, next to the repo as `<repo>-<issue key>` (or a tab), Claude in plan, auto or ask-first mode, the whole issue as its first message (description and comments, read from Jira as the dialog opens: a few seconds and under a cent), and optionally move the issue to In Progress |
 | `cc-tasks` | side panel | For each tab of the shown space: goal, plan, decisions, assumptions, what's not done (from `.agents/tasks/`), plus changed files, commits and PR checks from git; a red box when the agent is waiting on you |
+| `cc-agents` | sidebar | Herdr's Agents list, plus each Claude Code agent's model ("Opus 5.5", the full id on hover), as of its last reply |
 | `cc-files` | side panel | Herdr's Files browser, plus each file's modification date (time today, else day and month, or month and year; the full date on hover) |
 | `cc-handoff` | dialog | Hand a Slack ask to an agent: a new one (plan mode) or a free one in this space, optionally searching Slack first; the message is editable |
 | `cc-standup` | pane | The standup draft as bullets: click to edit, × to drop, press-and-release on another bullet to move it there, ✦ or the box below to have Claude change one bullet or the whole draft; Undo (10 steps), Write now, Copy. Opened from the Inbox footer |
 | `cc-usage` | sidebar foot | Claude Code and Codex plan usage: a bar per limit window with its reset time, and Claude's extra-usage credits (spent of the monthly limit) when on; amber from 70%, red from 90% or a reached limit; click to refresh |
 | `cc-settings` | dialog | The settings above, with a daily cost estimate and the Bitbucket sign-in state |
-| `cc-status` | status bar | Status bar, and the only fetcher: writes `cc.github` (PRs from both hosts), `cc.bitbucket`, `cc.snippets`, `cc.jira` and `cc.slack` to shared state |
+| `cc-status` | status bar | Status bar, and the only fetcher: writes `cc.github` (PRs from both hosts), `cc.bitbucket`, `cc.snippets`, `cc.sessions`, `cc.jira` and `cc.slack` to shared state |
 
 What it runs: `git rev-parse` and `git remote get-url origin` once per folder; for each local space's feature branch
 every 3 minutes, `gh pr view` on GitHub repos or two Bitbucket API calls (the branch's open PR, its commit's build
 statuses) on Bitbucket ones; review requests every 5 minutes (`gh search prs user-review-requested:@me`, and on
 Bitbucket the open PRs listing you as a reviewer in each Bitbucket repo open in Herdr or under the repo folders, since
-Bitbucket has no workspace-wide search); and `hc read` once when an agent becomes blocked. Remote spaces and
+Bitbucket has no workspace-wide search); `hc read` once when an agent becomes blocked; and every 15 seconds, for each
+local Claude Code terminal, `hc get`, its `~/.claude/sessions/<pid>.json` and `tail -c` of its transcript (for the model). Remote spaces and
 `main`/`master` branches are skipped. Click the PRs time in the status bar to check now. A failed check keeps the
 last results and shows its error there.
 
@@ -179,5 +181,5 @@ standup draft).
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The parts copied from Herdr (`cc-files`, `cc-tabs` and the layout) stay under
+MIT, see [LICENSE](LICENSE). The parts copied from Herdr (`cc-agents`, `cc-files`, `cc-tabs` and the layout) stay under
 Herdr's Apache License 2.0 ([LICENSE-APACHE](LICENSE-APACHE)); [NOTICE](NOTICE) says what changed in each.

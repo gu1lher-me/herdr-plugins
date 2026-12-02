@@ -13,6 +13,7 @@ import { JIRA_CONNECTOR, JIRA_TIMEOUT, JIRA_READ, JIRA_WRITE, searchPrompt, move
 import { jiraApiClient } from "./jira-api.js";
 import { bitbucketClient, bitbucketRemote } from "./bitbucket.js";
 import { localRepos, standupJql } from "./standup.js";
+import { isClaude, parseSession, projectDir, lastModel, modelLabel } from "./sessions.js";
 
 // Claude Code lists connectors that need a sign-in here: a free way to know Jira or Slack isn't connected
 // before paying for a run that would find out. Not an official interface, so it's only a hint.
@@ -96,8 +97,10 @@ export default class CcStatus extends View {
       if (!this.su.bullets && this.su.text) this.su.bullets = toBullets(this.su.text);
       this.publishStandup({ running: false, asking: false });
       this.tick(cx);
+      this.sessions(cx);
     });
     cx.timer.every(60_000, (cx) => this.tick(cx));
+    cx.timer.every(15_000, (cx) => this.sessions(cx));
     // `herdr-app do cc-status.jira` / `cc-status.github`: check now.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -185,6 +188,44 @@ export default class CcStatus extends View {
       : v);
     for (const [key, value] of Object.entries(ago(demo.shared ?? {}))) setShared(key, value);
     if (demo.standup) { this.su = ago(demo.standup); this.publishStandup({ running: false, asking: false }); }
+  }
+
+  // Which Claude Code session each local Claude terminal runs, and its last reply's model, into shared
+  // "cc.sessions" ({ [address]: { sessionId, cwd, pid, model, label } }); see sessions.js. One `hc get` per Claude
+  // terminal, its sessions file, and the end of its transcript (`tail -c`, wider when a long last line hides it).
+  sessions(cx) {
+    if (this.settings.demo || this.sessionsBusy) return;
+    this.sessionsBusy = true;
+    cx.spawn(async () => {
+      const out = {};
+      try {
+        for (const a of agents()) {
+          if (a.address.includes("/") || a.app !== "claude-code") continue;
+          const g = await hc(["get", a.address, "--json"]).catch(() => null);
+          let info = null;
+          try { info = g?.code === 0 ? JSON.parse(g.stdout) : null; } catch { /* half-written: next time */ }
+          if (!isClaude(info)) continue;
+          const s = parseSession(await fs.readFile(`${home()}/.claude/sessions/${info.foreground.pid}.json`, "utf8").catch(() => ""));
+          if (!s) continue;
+          const cwd = s.cwd ?? info.cwd ?? null;
+          const model = cwd ? await this.transcriptModel(`${home()}/.claude/projects/${projectDir(cwd)}/${s.sessionId}.jsonl`) : null;
+          out[a.address] = { sessionId: s.sessionId, cwd, pid: info.foreground.pid, model, label: modelLabel(model) };
+        }
+        if (!same(out, shared("cc.sessions"))) setShared("cc.sessions", out);
+      } finally {
+        this.sessionsBusy = false;
+      }
+    });
+  }
+
+  async transcriptModel(file) {
+    for (const bytes of [256 * 1024, 4 * 1024 * 1024]) {
+      const r = await exec("tail", ["-c", String(bytes), file]).catch(() => null);
+      if (r?.code !== 0) return null;
+      const model = lastModel(r.stdout);
+      if (model || r.stdout.length < bytes / 2) return model;
+    }
+    return null;
   }
 
   tick(cx) {

@@ -5,6 +5,9 @@ modified copies of work shipped with Herdr (https://herdr.dev, source at
 https://github.com/herdrdev/herdr-app), licensed under the Apache License, Version 2.0
 (see LICENSE-APACHE). Each is distributed under that license, with these changes:
 
+  mods/cc-agents                  <- Herdr's `agents` mod (herdr-app 0.1.18).
+                                     Shows each Claude Code agent's model before its time, and opens
+                                     its own sort menu.
   mods/cc-files                   <- Herdr's `files` mod (herdr-app 0.1.18).
                                      Adds each file's modification date to its row (one `stat` per
                                      folder) and serves its icons from its own folder.
@@ -13,10 +16,10 @@ https://github.com/herdrdev/herdr-app), licensed under the Apache License, Versi
                                      Files and Changes, and adds the Terminals | Board switch, the Inbox
                                      count and each tab's Jira issue.
   layouts/command-center.json     <- Herdr's `main` layout.
-                                     Replaces the tab bar and status bar with cc-tabs and cc-status,
-                                     puts the terminals in a stack with the Board, adds the Inbox,
-                                     Jira and Tasks panels and the usage block, and shows cc-files
-                                     in place of Herdr's Files panel.
+                                     Replaces the tab bar, agents list and status bar with cc-tabs,
+                                     cc-agents and cc-status, puts the terminals in a stack with the
+                                     Board, adds the Inbox, Jira and Tasks panels and the usage block,
+                                     and shows cc-files in place of Herdr's Files panel.
 
 forks.json records which Herdr version each copied mod was last brought up to date with;
 `node scripts/check-forks.mjs` says which ones Herdr has changed since.
