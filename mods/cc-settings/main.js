@@ -29,7 +29,7 @@ export function dailyCost(s) {
 export default class Settings extends View {
   init(_props, cx) {
     const s = shared("cc.settings");
-    this.draft = s ? clone({ repoRoots: s.repoRoots, github: s.github, bitbucket: s.bitbucket, jira: s.jira, slack: s.slack, standup: s.standup, usage: s.usage }) : null;
+    this.draft = s ? clone({ repoRoots: s.repoRoots, github: s.github, bitbucket: s.bitbucket, jira: s.jira, slack: s.slack, standup: s.standup, usage: s.usage, system: s.system ?? { enabled: true, everySec: 5 } }) : null;
     this.roots = InputState.new({ value: (s?.repoRoots ?? []).map(tilde).join(", "), placeholder: "Leave empty: the folders of the repos open in Herdr" });
     this.site = InputState.new({ value: s?.jira?.site ?? "", placeholder: "Leave empty: found on the first check (you.atlassian.net)" });
     this.jql = InputState.new({ value: s?.jira?.jql ?? "", placeholder: "Leave empty: issues assigned to you that aren't done" });
@@ -151,7 +151,12 @@ export default class Settings extends View {
           row("Extra usage", toggle("use-extra", d.usage.extra !== false, () => { d.usage.extra = d.usage.extra === false; }),
             "Claude's pay-as-you-go credits, when your plan has them on"),
           row("Codex", toggle("use-codex", d.usage.codex, () => { d.usage.codex = !d.usage.codex; })),
-        ])))
+        ]))
+        .child(card("sys", "System in the status bar", "CPU, memory, disk and network; click it for history and the busiest processes.",
+          d.system.enabled, () => { d.system.enabled = !d.system.enabled; }, [
+            row("Every", seg("sys-every", [2, 5, 10, 30].map((n) => ({ id: n, label: `${n} s` })), d.system.everySec, (v) => { d.system.everySec = v; }),
+              "Each reading runs top, vm_stat, df and netstat"),
+          ])))
       .child(h_flex().flex_none().px(20).py(12).gap(8).items_center().border_t(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(tilde(shared("cc.settings")?.file ?? "")))
         .child(h_flex().id("set-cancel").h(32).px(14).items_center().rounded(8).border_1().border_color(t.input).bg(t.raised).text_size(12.5).cursor_pointer()

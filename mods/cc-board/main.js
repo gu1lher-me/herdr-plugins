@@ -21,7 +21,7 @@ function since(ms) {
 // The issue key as a whole token in a branch name: ENG-41 matches eng-41-fix and feature/ENG-41, not eng-412.
 const hasKey = (branch, key) => new RegExp(`(?:^|[^a-z0-9])${key.replace(/[^\w-]/g, "")}(?![0-9])`, "i").test(branch ?? "");
 // Fix CI's first message: plain words rather than a /fix-ci command, so it works with no such command installed
-// and for GitHub and Bitbucket alike. Keep in step with cc-inbox.
+// and for GitHub and Bitbucket alike. Keep in step with cc-inbox and cc-status.
 const fixCiTask = (p) => {
   const checks = (p.failed ?? []).map((f) => `${f.name}${f.url ? ` (${f.url})` : ""}`).join(", ") || "a check";
   return `CI failed on PR #${p.number} (${p.url}): ${checks}. Read the failing check's log; if its link needs a login you don't have, ask me to paste the log. Find the cause, fix it on this branch and run the relevant tests locally. Don't push: tell me what you changed.`;

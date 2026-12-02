@@ -94,6 +94,15 @@ usage bars.
   for boxes, the ones that differ, then `right`) only if `dialogId` still matches, and calls it delivered when the
   dialog goes or the next one shows within 8 seconds; else the card says to answer in the terminal. Free text, error
   cards and other agents' dialogs aren't handled: those rows keep the snippet. Real screens in `tests/fixtures/`.
+- Status bar: the PR chip is the `cc.github` PR of the shown space and branch (else of the branch, else of the space):
+  `#N`, ✓/◌/✕ CI, approved or changes requested, draft; a click opens it, and Fix CI (failed only) starts Claude
+  as the Inbox and Board do (`fixCiTask`, kept in step in all three). The System pill (adapted from dobraga/herdr-mods'
+  `dg-status-bar` `sysstats.js`, macOS only: `system.js`, tested against real output in `tests/fixtures/mac/`) reads
+  every `system.everySec` seconds into `cc.system` (percentages, bytes, rates and the last 60 readings); amber from 70%,
+  red from 90%. A click (or `herdr-app do cc-status.system`) opens the card: a popup copy of `cc-status` (props
+  `{ card: "system" }`) that only draws it and sets `cc.system.cardAt` every 1.5 s, so the bar reads every 2 seconds and
+  adds the busiest processes, swap, cores and load while it's open. Clicks open it rather than hover: hover-leave isn't
+  reliable for popups.
 - `cc-tabs` is Herdr's `tabs` (copied at 0.1.15, brought up to date with 0.1.18) with the Inbox, Jira, Tasks, Files
   and Changes buttons, the Terminals | Board switch, the Inbox count and each tab's Jira issue. From 0.1.18 it has
   tab names that follow the agent's live title and one tab per wheel notch or short touchpad swipe.

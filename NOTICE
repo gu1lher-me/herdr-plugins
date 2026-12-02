@@ -38,6 +38,11 @@ Parts are also adapted from dobraga/herdr-mods (https://github.com/dobraga/herdr
                                      are left out of the context; answerPlan takes the dialog and
                                      refuses an option it doesn't have.
   tests/asks.test.mjs             <- dg-inbox/tests/inbox.test.mjs (its dialog tests).
+  mods/cc-status/system.js        <- dg-status-bar/mods/dg-status-bar/sysstats.js.
+                                     Its macOS readers and parsers (top, vm_stat, df, netstat, ps,
+                                     swap, uptime). Changes: macOS only; no GPU, battery, media,
+                                     folder sizes or Herdr memory; readings carry bytes as well as
+                                     percentages. The card's area graph follows its sys-card.js.
   tests/fixtures/askuserquestion.txt, multiselect.txt, multiselect-empty.txt
                                   <- dg-inbox/tests/fixture-*.txt (Claude Code screens).
 

@@ -23,7 +23,7 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 
 const openUrl = (url) => url && exec("open", [url]);
 // Fix CI's first message: plain words rather than a /fix-ci command, so it works with no such command installed
-// and for GitHub and Bitbucket alike. Keep in step with cc-board.
+// and for GitHub and Bitbucket alike. Keep in step with cc-board and cc-status.
 const fixCiTask = (p) => {
   const checks = (p.failed ?? []).map((f) => `${f.name}${f.url ? ` (${f.url})` : ""}`).join(", ") || "a check";
   return `CI failed on PR #${p.number} (${p.url}): ${checks}. Read the failing check's log; if its link needs a login you don't have, ask me to paste the log. Find the cause, fix it on this branch and run the relevant tests locally. Don't push: tell me what you changed.`;

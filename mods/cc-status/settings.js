@@ -21,6 +21,8 @@ export const DEFAULTS = {
   standup: { enabled: false, times: [23], weekdaysOnly: true, cutover: 18, model: "sonnet" },
   // extra: Claude's extra-usage credits as a bar too, shown only when the plan has them on.
   usage: { claude: true, codex: true, extra: true },
+  // The status bar's System pill (CPU, memory, disk, network), read every everySec seconds while it's on.
+  system: { enabled: true, everySec: 5 },
   demo: false, // sample data and no fetching, for scripts/preview.mjs
 };
 

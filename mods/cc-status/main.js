@@ -1,8 +1,8 @@
 // Status bar, and the layout's only fetcher: other cc-* mods read what it writes to shared state.
 
 import { View, div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
-import { spaces, agents, panes, theme, run, exec, hc, keys, window, shared, setShared, home, appHome, notify, nextCommand, layout, openOverlay, knownAgents } from "herdr";
+import { h_flex, v_flex } from "gpui-base";
+import { spaces, agents, panes, theme, run, exec, hc, keys, window, shared, setShared, home, appHome, notify, nextCommand, layout, openOverlay, knownAgents, props } from "herdr";
 import { SLACK_TIMEOUT, SLACK_TOOLS, SLACK_SCHEMA, slackPrompt, loadState, saveState, merge, apply, publish } from "./slack.js";
 import { STANDUP_TIMEOUT, STANDUP_TOOLS, STANDUP_SCHEMA, ASK_SCHEMA, windowFor, gatherLocal, standupPrompt, standupSlot,
   toBullets, toText, remember, applyEdit, askPrompt, applyAsk } from "./standup.js";
@@ -15,6 +15,7 @@ import { bitbucketClient, bitbucketRemote } from "./bitbucket.js";
 import { localRepos, standupJql } from "./standup.js";
 import { isClaude, parseSession, projectDir, lastModel, modelLabel, candidates, nextSnapshot, canSend, resumeLine } from "./sessions.js";
 import { parseDialog, dialogId, answerPlan } from "./asks.js";
+import { readStats, readDetail, pushHistory, fmtRate, fmtBytes, HISTORY } from "./system.js";
 
 // Claude Code lists connectors that need a sign-in here: a free way to know Jira or Slack isn't connected
 // before paying for a run that would find out. Not an official interface, so it's only a hint.
@@ -64,9 +65,38 @@ function snippet(text) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// Fix CI's first message: plain words rather than a /fix-ci command, so it works with no such command installed
+// and for GitHub and Bitbucket alike. Keep in step with cc-inbox and cc-board.
+const fixCiTask = (p) => {
+  const checks = (p.failed ?? []).map((f) => `${f.name}${f.url ? ` (${f.url})` : ""}`).join(", ") || "a check";
+  return `CI failed on PR #${p.number} (${p.url}): ${checks}. Read the failing check's log; if its link needs a login you don't have, ask me to paste the log. Find the cause, fix it on this branch and run the relevant tests locally. Don't push: tell me what you changed.`;
+};
+
+// Amber from 70%, red from 90%, as the usage bars.
+const pctColor = (v, t) => (v == null ? t.dim : v >= 90 ? t.blocked : v >= 70 ? t.working : t.foreground);
+
+// An area graph of the last readings, newest on the right; `max` fixes the scale (100 for percentages), else it fits.
+function spark(id, values, color, max) {
+  const top = max ?? Math.max(1, ...values), H = 26;
+  const pad = Array(Math.max(0, HISTORY - values.length)).fill(null);
+  return h_flex().id(id).h(H).w_full().items_end().overflow_hidden().children([...pad, ...values].map((v, i) => {
+    const px = v == null ? 0 : Math.max(2, Math.round((H * Math.min(v, top)) / top));
+    return v_flex().id(`${id}-${i}`).flex_1().h(px).min_w(0)
+      .when(px > 0, (el) => el.child(div().h(2).w_full().bg(color)).when(px > 2, (e) => e.child(div().h(px - 2).w_full().bg(color).opacity(0.3))));
+  }));
+}
+
 export default class CcStatus extends View {
   init(_props, cx) {
     this.cx = cx;
+    // Opened as a popup by the System pill: only the card. It says it's open, so the bar reads more often and the
+    // busiest processes too.
+    if (props()?.card === "system") {
+      this.card = true;
+      setShared("cc.system.cardAt", Date.now());
+      cx.timer.every(1500, (cx) => { setShared("cc.system.cardAt", Date.now()); cx.notify(); });
+      return;
+    }
     this.roots = {};
     this.remotes = {};
     this.busy = false;
@@ -113,7 +143,8 @@ export default class CcStatus extends View {
     });
     cx.timer.every(60_000, (cx) => this.tick(cx));
     cx.timer.every(15_000, (cx) => this.sessions(cx));
-    // `herdr-app do cc-status.jira` / `cc-status.github`: check now.
+    cx.timer.every(1000, (cx) => this.system(cx));
+    // `herdr-app do cc-status.jira` / `cc-status.github`: check now; `cc-status.system`: the System card.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -123,6 +154,7 @@ export default class CcStatus extends View {
         if (c === "standup") this.standup(cx);
         if (c === "usage") this.usage(cx, true);
         if (c === "resume") this.inSessions(cx, () => this.resumeAll());
+        if (c === "system") this.openSystemCard();
         if (c === "settings") openOverlay({ mod: "cc-settings", kind: "dialog", width: 640, height: 0.85 });
         cx.notify();
       }
@@ -339,6 +371,99 @@ export default class CcStatus extends View {
       if (model || r.stdout.length < bytes / 2) return model;
     }
     return null;
+  }
+
+  // The System pill's readings into shared "cc.system": { at, cpu, mem, disk, down, up, ..., history, detail }.
+  // Every system.everySec seconds, or every 2 while the card is open (then with the busiest processes too).
+  system(cx) {
+    const st = this.settings.system ?? {};
+    if (this.settings.demo || this.systemBusy) return;
+    if (!st.enabled) { if (shared("cc.system")) setShared("cc.system", null); this.systemPrev = null; return; }
+    const open = Date.now() - (shared("cc.system.cardAt") ?? 0) < 4000;
+    if (Date.now() - (this.systemPrev?.at ?? 0) < (open ? 2000 : Math.max(2, st.everySec ?? 5) * 1000) - 100) return;
+    this.systemBusy = true;
+    cx.spawn(async (cx) => {
+      try {
+        const [s, detail] = await Promise.all([readStats(exec, this.systemPrev), open ? readDetail(exec) : null]);
+        this.systemPrev = s;
+        this.systemHistory = pushHistory(this.systemHistory, s);
+        const { net, ...shown } = s;
+        setShared("cc.system", { ...shown, history: this.systemHistory, detail: detail ?? (open ? shared("cc.system")?.detail ?? null : null) });
+      } catch (e) {
+        console.log(`cc-status system: ${e?.message ?? e}`);
+      } finally {
+        this.systemBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  fixCi(p) {
+    run("tab.new", { space: p.space, name: `fix CI #${p.number}`, folder: p.repo, argv: this.claudeArgv, task: fixCiTask(p) });
+  }
+
+  // The open PR of the shown space's branch (else of the space), as a chip: number, CI state, review.
+  prChip(t, space) {
+    const all = shared("cc.github")?.prs ?? [], branch = space?.branch;
+    const pr = all.find((p) => p.space === space?.id && p.branch === branch) ?? all.find((p) => branch && p.branch === branch)
+      ?? all.find((p) => p.space === space?.id);
+    if (!pr) return null;
+    const ci = { pass: ["✓ CI", t.done], pending: ["◌ CI", t.working], fail: ["✕ CI", t.blocked] }[pr.ci];
+    const review = { APPROVED: ["approved", t.done], CHANGES_REQUESTED: ["changes requested", t.blocked] }[pr.review];
+    const tip = [pr.title, pr.ci === "fail" ? `Failed: ${(pr.failed ?? []).map((f) => f.name).join(", ")}` : null, "Click to open the PR"].filter(Boolean).join("\n");
+    return h_flex().gap(6).items_center()
+      .child(h_flex().id("cc-pr").h(20).px(7).gap(5).items_center().rounded(5).border_1().border_color(t.border).bg(t.raised).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).tooltip(tip).on_click(() => exec("open", [pr.url]))
+        .child(div().font_medium().text_color(t.foreground).child(`#${pr.number}`))
+        .when(Boolean(ci), (el) => el.child(div().text_color(ci[1]).child(ci[0])))
+        .when(Boolean(review), (el) => el.child(div().text_color(review[1]).child(`· ${review[0]}`)))
+        .when(Boolean(pr.draft), (el) => el.child(div().text_color(t.dim).child("· draft"))))
+      .when(pr.ci === "fail", (el) => el.child(div().id("cc-pr-fix").text_color(t.blocked).cursor_pointer().hover((s) => s.text_color(t.foreground))
+        .tooltip("Start Claude on the failing check in a new tab").on_click(() => this.fixCi(pr)).child("Fix CI")));
+  }
+
+  // CPU, memory, disk and network in the bar; a click opens the card.
+  systemPill(t) {
+    const s = shared("cc.system");
+    if (!s) return null;
+    const pct = (name, v) => h_flex().gap(4).child(div().text_color(t.dim).child(name)).child(div().text_color(pctColor(v, t)).child(v == null ? "–" : `${v}%`));
+    return h_flex().id("cc-system").gap(10).items_center().cursor_pointer().hover((st) => st.opacity(0.8))
+      .tooltip("Click for history and the busiest processes")
+      .on_click(() => this.openSystemCard())
+      .child(pct("CPU", s.cpu)).child(pct("Mem", s.mem)).child(pct("Disk", s.disk))
+      .child(div().text_color(t.dim).child(`↓${fmtRate(s.down)} ↑${fmtRate(s.up)}`));
+  }
+
+  openSystemCard() {
+    openOverlay({ mod: "cc-status", kind: "popup", width: 320, height: 560, props: { card: "system" } });
+  }
+
+  systemCard(t) {
+    const s = shared("cc.system"), h = s?.history ?? {}, d = s?.detail;
+    const section = (id) => v_flex().id(id).p(10).gap(7).rounded(8).bg(t.background).border_1().border_color(t.border);
+    const head = (label, value, color) => h_flex().items_center().gap(8).text_size(12)
+      .child(div().flex_1().font_semibold().child(label)).child(div().font_medium().text_color(color ?? t.foreground).child(value));
+    const small = (text) => div().text_size(10.5).text_color(t.dim).child(text);
+    const procs = (list, key) => v_flex().gap(2).children((list ?? []).map((p, i) => h_flex().id(`pr-${key}-${i}`).gap(6).text_size(11)
+      .child(div().flex_1().truncate().text_color(t.muted).child(p.name))
+      .child(div().text_color(t.dim).child(key === "cpu" ? `${p.cpu.toFixed(1)}%` : fmtBytes(p.bytes)))));
+    const body = !s ? [small("No readings yet.")] : [
+      section("sys-cpu").child(head("CPU", s.cpu == null ? "–" : `${s.cpu}%`, pctColor(s.cpu, t)))
+        .child(spark("sp-cpu", h.cpu ?? [], pctColor(s.cpu, t), 100))
+        .when(Boolean(d?.cores), (el) => el.child(small(`${d.cores} cores${d.load ? ` · load ${d.load.map((n) => n.toFixed(2)).join(" ")}` : ""}`)))
+        .when(Boolean(d?.procs), (el) => el.child(procs(d.procs.cpu, "cpu"))),
+      section("sys-mem").child(head("Memory", s.memUsed != null && s.memTotal ? `${fmtBytes(s.memUsed)} / ${fmtBytes(s.memTotal)}` : "–", pctColor(s.mem, t)))
+        .child(spark("sp-mem", h.mem ?? [], pctColor(s.mem, t), 100))
+        .when(Boolean(d?.swap?.total), (el) => el.child(small(`Swap ${fmtBytes(d.swap.used)} / ${fmtBytes(d.swap.total)}`)))
+        .when(Boolean(d?.procs), (el) => el.child(procs(d.procs.mem, "mem"))),
+      section("sys-disk").child(head("Disk", s.diskTotal ? `${fmtBytes(s.diskUsed)} / ${fmtBytes(s.diskTotal)}` : "–", pctColor(s.disk, t)))
+        .child(div().h(5).w_full().rounded(3).bg(t.raised).overflow_hidden().child(div().h_full().w(Math.round(2.76 * (s.disk ?? 0))).rounded(3).bg(pctColor(s.disk, t)))),
+      section("sys-net").child(head("Network", `↓ ${fmtRate(s.down)}/s  ↑ ${fmtRate(s.up)}/s`))
+        .child(spark("sp-down", h.down ?? [], t.accent)).child(spark("sp-up", h.up ?? [], t.muted)),
+    ];
+    return v_flex().id("cc-system-card").size_full().p(8).gap(8).bg(t.popover).text_color(t.foreground).text_size(12)
+      .overflow_y_scrollbar().children(body)
+      .child(small(d ? "Every 2 seconds while this is open" : "Reading the busiest processes…"));
   }
 
   tick(cx) {
@@ -873,6 +998,7 @@ export default class CcStatus extends View {
   }
 
   render(cx) {
+    if (this.card) return this.systemCard(theme());
     this.syncSnippets(cx);
     this.syncRequests(cx);
     const t = theme();
@@ -887,13 +1013,15 @@ export default class CcStatus extends View {
     const sl = shared("cc.slack") ?? {};
     const asks = (sl.items ?? []).filter((i) => i.kind === "ask" && !i.ticked).length;
     const slSync = sl.running ? "Slack: sweeping…" : sl.notConnected ? "Slack: not connected" : sl.error ? "Slack: failed" : sl.lastAt ? `Slack ${ago(sl.lastAt)}` : "Slack";
-    const st = this.settings;
+    const st = this.settings, pr = this.prChip(t, space), sys = this.systemPill(t);
     return h_flex().size_full().px(14).gap(16).items_center().bg(t.chrome).border_t(1).border_color(t.border).text_size(11.8).text_color(t.muted)
       .child(label(space?.machine ? "server" : "monitor", space?.machine ?? "This computer"))
       .when(Boolean(space?.branch), (el) => el.child(label("branch", space.branch)))
+      .when(Boolean(pr), (el) => el.child(pr))
       .child(h_flex().gap(6).items_center().child(div().size(6).rounded(3).bg(t.dim)).child(`${list.length} agents`)
         .when(needs > 0, (el) => el.child(div().text_color(t.blocked).child(`· ${needs} needs you`))))
       .child(div().flex_1())
+      .when(Boolean(sys), (el) => el.child(sys))
       .when(st.slack.enabled && asks > 0, (el) => el.child(h_flex().id("cc-slack-asks").gap(4).cursor_pointer()
         .on_click(() => { run("layout.select", { stack: "panel-body", child: "inbox" }); run("layout.show", { id: "panel" }); setShared("cc.inbox.filter", "slack"); })
         .child(div().font_semibold().text_color(t.blocked).child(String(asks))).child("Slack to do")))
