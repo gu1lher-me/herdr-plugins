@@ -8,11 +8,10 @@ https://github.com/herdrdev/herdr-app), licensed under the Apache License, Versi
   mods/cc-files                   <- Herdr's `files` mod (herdr-app 0.1.18).
                                      Adds each file's modification date to its row (one `stat` per
                                      folder) and serves its icons from its own folder.
-  mods/cc-tabs                    <- Herdr's `tabs` mod (herdr-app 0.1.15).
+  mods/cc-tabs                    <- Herdr's `tabs` mod (herdr-app 0.1.18).
                                      Replaces the Files/Changes panel buttons with Inbox, Jira, Tasks,
                                      Files and Changes, and adds the Terminals | Board switch, the Inbox
-                                     count and each tab's Jira issue. Later changes to Herdr's `tabs`
-                                     are not merged yet.
+                                     count and each tab's Jira issue.
   layouts/command-center.json     <- Herdr's `main` layout.
                                      Replaces the tab bar and status bar with cc-tabs and cc-status,
                                      puts the terminals in a stack with the Board, adds the Inbox,

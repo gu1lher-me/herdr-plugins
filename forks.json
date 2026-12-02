@@ -13,7 +13,14 @@
   },
   "cc-tabs": {
     "upstream": "tabs",
-    "herdr": "0.1.15",
-    "files": null
+    "herdr": "0.1.18",
+    "files": {
+      "main.js": "ff113941edac1a02",
+      "mod.json": "a504d5ac991bc4cc",
+      "win-close.svg": "ca74932a6d3f1a90",
+      "win-max.svg": "4bbb4fb6a79ab51d",
+      "win-min.svg": "b86a99b42001e95f",
+      "win-restore.svg": "188630362d9549bf"
+    }
   }
 }

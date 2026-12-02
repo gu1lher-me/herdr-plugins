@@ -73,8 +73,9 @@ usage bars.
 - `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
   this year `Nov 25`, older `Nov 2024`; the full date on hover), from one `stat` per listed folder (GNU `-c %Y`,
   else BSD `-f %m`; no dates when the line count doesn't match the files).
-- `cc-tabs` is Herdr's `tabs` (0.1.15) with the Inbox, Jira, Tasks, Files and Changes buttons, the Terminals | Board
-  switch, the Inbox count and each tab's Jira issue; Herdr's later changes to `tabs` aren't merged yet.
+- `cc-tabs` is Herdr's `tabs` (copied at 0.1.15, brought up to date with 0.1.18) with the Inbox, Jira, Tasks, Files
+  and Changes buttons, the Terminals | Board switch, the Inbox count and each tab's Jira issue. From 0.1.18 it has
+  tab names that follow the agent's live title and one tab per wheel notch or short touchpad swipe.
 - `forks.json` keeps, per copied mod, the Herdr version it was last brought up to date with and the fingerprints
   Herdr lists for that version's files in `~/.config/herdr-app/installed.json`; `scripts/check-forks.mjs` compares
   them with the installed ones (a copy never synced has `"files": null`). `NOTICE` and `LICENSE-APACHE` cover the
