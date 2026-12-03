@@ -7,6 +7,7 @@ import { spaces, panes, agents, run, openOverlay, theme, window, shared, layout,
 const PANELS = [
   { id: "inbox", label: "Inbox", icon: "mods/cc-tabs/inbox.svg" },
   { id: "jira", label: "Jira", icon: "mods/cc-tabs/jira.svg" },
+  { id: "prs", label: "PRs", icon: "mods/cc-tabs/prs.svg" },
   { id: "tasks", label: "Tasks", icon: "mods/cc-tabs/tasks.svg" },
   { id: "files", label: "Files", icon: "mods/cc-files/file.svg" },
   { id: "changes", label: "Changes", icon: "mods/changes/changes.svg" },
@@ -20,6 +21,9 @@ function find(node, id) {
   }
   return null;
 }
+
+// Reviews asked of you that you haven't given (cc-status publishes the count with the PRs panel's list).
+const prsCount = () => (shared("cc.settings")?.prs?.enabled === false ? 0 : shared("cc.prs")?.needs ?? 0);
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -178,7 +182,7 @@ export default class Tabs extends View {
     const panel = find(root, "panel"), body = find(root, "panel-body");
     const enabled = PANELS.map((p) => p.id);
     this.syncPanel(space, panel, body, enabled);
-    const count = inboxCount();
+    const count = inboxCount(), reviews = prsCount();
     const panelButton = ({ id, label, icon }) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(26).px(8).gap(5).flex_none().items_center().rounded(6)
@@ -186,7 +190,8 @@ export default class Tabs extends View {
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click(() => togglePanel(id))
         .child(svg(icon).size(14)).child(label)
-        .when(id === "inbox" && count > 0, el => el.child(div().text_size(11).font_semibold().text_color(t.blocked).child(String(count))));
+        .when(id === "inbox" && count > 0, el => el.child(div().text_size(11).font_semibold().text_color(t.blocked).child(String(count))))
+        .when(id === "prs" && reviews > 0, el => el.child(div().text_size(11).font_semibold().text_color(t.accent).child(String(reviews))));
     };
     const center = find(root, "center")?.active ?? "main";
     const seg = (id, label, icon) => h_flex().id(`center-${id}`).h(24).px(9).gap(5).items_center().rounded(5).text_size(12)
@@ -206,8 +211,8 @@ export default class Tabs extends View {
         .on_size_change((_size, cx) => { if (active >= 0) { this.scroll.scroll_to_item(active); cx.notify(); } })
         .children(shown.map(item)))
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
-      // "I don't use Jira" (settings) hides its button.
-      .children(PANELS.filter((p) => p.id !== "jira" || shared("cc.settings")?.jira?.enabled !== false).map(panelButton))
+      // "I don't use Jira" (settings) hides its button; so does turning the PRs tab off.
+      .children(PANELS.filter((p) => !["jira", "prs"].includes(p.id) || shared("cc.settings")?.[p.id]?.enabled !== false).map(panelButton))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
         .child(button("maximize", w.platform === "windows" ? svg(`mods/tabs/${w.maximized ? "win-restore" : "win-max"}.svg`).size(16) : "□", () => run("window.maximize")))
         .child(button("close-window", w.platform === "windows" ? svg("mods/tabs/win-close.svg").size(16) : svg("mods/pane/close.svg").size(13), () => run("window.close"))));

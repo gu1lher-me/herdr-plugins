@@ -16,6 +16,7 @@ import { localRepos, standupJql } from "./standup.js";
 import { isClaude, parseSession, projectDir, lastModel, modelLabel, candidates, nextSnapshot, canSend, resumeLine } from "./sessions.js";
 import { parseDialog, dialogId, answerPlan } from "./asks.js";
 import { readStats, readDetail, pushHistory, fmtRate, fmtBytes, HISTORY } from "./system.js";
+import { REPO_DAYS, bitbucketItem, githubItems, githubYours, carryBuilds, sortItems, needsYou, eachLimit } from "./prs.js";
 
 // Claude Code lists connectors that need a sign-in here: a free way to know Jira or Slack isn't connected
 // before paying for a run that would find out. Not an official interface, so it's only a hint.
@@ -40,6 +41,8 @@ function ago(ms) {
   const m = Math.floor((Date.now() - ms) / 60_000);
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
 }
+
+const firstLine = (e) => String(e?.message ?? e).split("\n")[0];
 
 function ciState(rollup) {
   if (!rollup?.length) return { ci: "none", failed: [] };
@@ -121,6 +124,8 @@ export default class CcStatus extends View {
     this.handled.settings = shared("cc.settings.update")?.at ?? 0;
     this.handled.restore = shared("cc.restore.action")?.at ?? 0;
     this.handled.answer = shared("cc.asks.answer")?.at ?? 0;
+    this.handled.prs = shared("cc.prs.request") ?? 0;
+    this.prsAt = 0;
     this.screenSeq = new Map(); // address -> the agent's seq when its screen was last read
     this.snapshotPath = `${appHome()}/data/cc-sessions/snapshot.json`;
     this.resumed = new Map(); // address -> until when a just-resumed one stays off the list (ms)
@@ -144,12 +149,13 @@ export default class CcStatus extends View {
     cx.timer.every(60_000, (cx) => this.tick(cx));
     cx.timer.every(15_000, (cx) => this.sessions(cx));
     cx.timer.every(1000, (cx) => this.system(cx));
-    // `herdr-app do cc-status.jira` / `cc-status.github`: check now; `cc-status.system`: the System card.
+    // `herdr-app do cc-status.jira` / `cc-status.github` / `cc-status.prs`: check now; `cc-status.system`: the System card.
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "jira") this.jira(cx, true);
         if (c === "github") this.refresh(cx, true);
+        if (c === "prs") this.prList(cx, true);
         if (c === "slack") this.slack(cx, true);
         if (c === "standup") this.standup(cx);
         if (c === "usage") this.usage(cx, true);
@@ -229,7 +235,7 @@ export default class CcStatus extends View {
     try { demo = JSON.parse(await fs.readFile(`${appHome()}/command-center-demo.json`, "utf8")); } catch { return; }
     const now = Date.now();
     const ago = (v) => (Array.isArray(v) ? v.map(ago) : v && typeof v === "object"
-      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(at|lastAt|tickedAt|resetsAt|updatedAt)$/.test(k) && typeof x === "number" ? now - x * 1000 : ago(x)]))
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, /^(at|lastAt|tickedAt|resetsAt|updatedAt|updated)$/.test(k) && typeof x === "number" ? now - x * 1000 : ago(x)]))
       : v);
     for (const [key, value] of Object.entries(ago(demo.shared ?? {}))) setShared(key, value);
     if (demo.standup) { this.su = ago(demo.standup); this.publishStandup({ running: false, asking: false }); }
@@ -473,6 +479,7 @@ export default class CcStatus extends View {
     this.usage(cx);
     // GitHub's interval also paces Bitbucket: one PR check covers both.
     if ((st.github.enabled || st.bitbucket.enabled) && now - this.lastRun >= st.github.everyMin * 60_000) this.refresh(cx, false);
+    if (now - this.prsAt >= st.prs.everyMin * 60_000) this.prList(cx);
     // While a connector isn't connected, scheduled runs wait; opening the panel or Check again asks.
     const j = shared("cc.jira") ?? {};
     if (st.jira.enabled && !j.notConnected && inHours(hour, st.jira.hours)
@@ -773,6 +780,8 @@ export default class CcStatus extends View {
       this.handled.answer = ans.at;
       cx.spawn(async (cx) => { await this.answerAsk(ans).catch((e) => console.log(`cc-status answer: ${e?.message ?? e}`)); cx.notify(); });
     }
+    const preq = shared("cc.prs.request") ?? 0;
+    if (preq > this.handled.prs) { this.handled.prs = preq; this.prList(cx, true); }
     const ra = shared("cc.restore.action");
     if (ra?.at > this.handled.restore) {
       this.handled.restore = ra.at;
@@ -909,6 +918,99 @@ export default class CcStatus extends View {
         cx.notify();
       }
     });
+  }
+
+  // The PRs panel's list (shared "cc.prs"): open and draft PRs you wrote, review or follow, on Bitbucket and GitHub
+  // (see prs.js). A source or repo that fails keeps what the last check found and shows its error. Forced: the
+  // panel's refresh, or `herdr-app do cc-status.prs`.
+  prList(cx, forced = false) {
+    const st = this.settings;
+    if (st.demo || this.prsBusy || !st.prs.enabled || !(st.github.enabled || st.bitbucket.enabled)) return;
+    if (!forced && Date.now() - this.prsAt < st.prs.everyMin * 60_000) return;
+    this.prsBusy = true;
+    this.prsAt = Date.now();
+    const prev = shared("cc.prs") ?? {};
+    setShared("cc.prs", { ...prev, running: true });
+    cx.spawn(async (cx) => {
+      const errors = [], items = [];
+      try {
+        if (st.bitbucket.enabled) {
+          const bb = await this.bitbucket().catch((e) => { errors.push(`Bitbucket: ${firstLine(e)}`); return null; });
+          // No token: nothing to show (the panel says so). A failed sign-in keeps the last check's.
+          if (bb) items.push(...await this.bitbucketPrs(bb, prev, errors));
+          else if (errors.length) items.push(...(prev.items ?? []).filter((i) => i.host === "bitbucket"));
+        }
+        if (st.github.enabled) items.push(...await this.githubPrs(prev, errors));
+      } catch (e) {
+        errors.push(firstLine(e));
+      } finally {
+        const list = sortItems(items);
+        setShared("cc.prs", { items: list, needs: list.filter(needsYou).length, at: Date.now(), running: false,
+          error: errors.length ? [...new Set(errors)].join(" · ").slice(0, 200) : null });
+        this.prsBusy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // Bitbucket can't search a workspace for PRs you're on: every open PR of each repo changed in the last REPO_DAYS
+  // days, in the workspaces of the repos you've cloned, plus the repos of PRs found before. About one call per repo.
+  async bitbucketPrs(bb, prev, errors) {
+    const fail = (e) => { errors.push(`Bitbucket: ${firstLine(e)}`); return null; };
+    const before = (prev.items ?? []).filter((i) => i.host === "bitbucket");
+    const split = (name) => { const [workspace, repo] = name.split("/"); return { workspace, repo }; };
+    const repos = new Map(before.map((i) => [i.repo, split(i.repo)]));
+    const workspaces = new Set([...(await this.bitbucketRepos(new Map())).map((r) => r.workspace), ...[...repos.values()].map((r) => r.workspace)]);
+    for (const ws of workspaces) {
+      for (const r of (await bb.activeRepos(ws, Date.now() - REPO_DAYS * 86_400_000).catch(fail)) ?? []) repos.set(`${r.workspace}/${r.repo}`, r);
+    }
+    const items = [];
+    await eachLimit([...repos.entries()], 8, async ([name, r]) => {
+      // A repo that's gone (404) has no PRs; one that failed otherwise keeps the last check's.
+      const list = await bb.openPrs(r).catch((e) => (e.status === 404 ? [] : fail(e)));
+      if (!list) { items.push(...before.filter((i) => i.repo === name)); return; }
+      for (const p of list) { const i = bitbucketItem(p, bb.me.uuid, r); if (i) items.push(i); }
+    });
+    await eachLimit(carryBuilds(items, before), 8, async (i) => {
+      const b = i.head ? await bb.builds(split(i.repo), i.head).catch(() => null) : { ci: "none", failed: [] };
+      Object.assign(i, b ?? { ci: null, failed: [] });
+    });
+    return items;
+  }
+
+  // GitHub: gh's searches for PRs you wrote, were asked to review, reviewed, or are involved in, then each PR's
+  // branch, checks and your latest review.
+  async githubPrs(prev, errors) {
+    const before = (prev.items ?? []).filter((i) => i.host === "github");
+    const search = async (...q) => {
+      const r = await exec("gh", ["search", "prs", ...q, "--state=open", "--json", "number,title,url,repository,author,isDraft,updatedAt,commentsCount", "--limit", "30"],
+        { timeout: 20_000 }).catch(() => null);
+      if (r?.code !== 0) throw new Error(r?.stderr?.trim().split("\n")[0] || "gh search failed");
+      return JSON.parse(r.stdout || "[]");
+    };
+    let items;
+    try {
+      const [author, requested, reviewed, involved] = await Promise.all([
+        search("--author=@me"), search("user-review-requested:@me"), search("--reviewed-by=@me"), search("--involves=@me")]);
+      items = githubItems({ author, requested, reviewed, involved });
+    } catch (e) {
+      errors.push(`GitHub: ${firstLine(e)}`);
+      return before;
+    }
+    this.ghLogin ??= await exec("gh", ["api", "user", "--jq", ".login"], { timeout: 10_000 }).then((r) => (r.code === 0 ? r.stdout.trim() : null)).catch(() => null);
+    const old = new Map(before.map((i) => [i.key, i]));
+    await eachLimit(items, 6, async (i) => {
+      const r = await exec("gh", ["pr", "view", i.url, "--json", "headRefName,headRefOid,reviewDecision,statusCheckRollup,latestReviews"], { timeout: 20_000 }).catch(() => null);
+      if (r?.code !== 0) {
+        const o = old.get(i.key);
+        if (o) Object.assign(i, { branch: o.branch, head: o.head, review: o.review, ci: o.ci, failed: o.failed ?? [], yours: i.yours ? o.yours ?? i.yours : null });
+        return;
+      }
+      const v = JSON.parse(r.stdout);
+      Object.assign(i, { branch: v.headRefName ?? "", head: v.headRefOid ?? "", review: v.reviewDecision ?? "", ...ciState(v.statusCheckRollup) });
+      if (i.yours) i.yours = githubYours(v.latestReviews, this.ghLogin) ?? i.yours;
+    });
+    return items;
   }
 
   // Reads a blocked agent's screen when it blocks, and again when it changes while blocked (its seq), for the Inbox:

@@ -186,6 +186,13 @@
                       }
                     },
                     {
+                      "id": "prs",
+                      "type": "block",
+                      "content": {
+                        "mod": "cc-prs"
+                      }
+                    },
+                    {
                       "id": "tasks",
                       "type": "block",
                       "content": {

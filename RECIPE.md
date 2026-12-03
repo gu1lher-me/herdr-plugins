@@ -67,7 +67,7 @@ usage bars.
 
 - `layouts/command-center.json`: Herdr's `main` tree with `tabs` → `cc-tabs`, `agents` → `cc-agents`, `status` → `cc-status`, the `main`
   tab block wrapped in a `stack` `center` with a `board` block (`cc-board`), `panel-body` children `inbox`
-  (`cc-inbox`), `jira` (`cc-jira`), `tasks` (`cc-tasks`), `files` (`cc-files`), `changes`, and a `usage` block (`cc-usage`)
+  (`cc-inbox`), `jira` (`cc-jira`), `prs` (`cc-prs`), `tasks` (`cc-tasks`), `files` (`cc-files`), `changes`, and a `usage` block (`cc-usage`)
   before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `pane`, `changes`,
   `worktree`, `menu`, `new-menu`.
 - `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
@@ -94,6 +94,12 @@ usage bars.
   for boxes, the ones that differ, then `right`) only if `dialogId` still matches, and calls it delivered when the
   dialog goes or the next one shows within 8 seconds; else the card says to answer in the terminal. Free text, error
   cards and other agents' dialogs aren't handled: those rows keep the snippet. Real screens in `tests/fixtures/`.
+- PRs tab: `cc-status` publishes `cc.prs` `{ items, needs, at, running, error }` (`prs.js`, tested in `tests/`); each item
+  has `role` (author, reviewer, watching), `yours` (your review: approved, changes, reviewed or null), `review` (the
+  reviewers' decision), `draft`, `ci` and `branch`. Bitbucket can't filter a PR list by participant, so it's every open
+  PR of each repo changed in the last `REPO_DAYS` days, kept when you're the author, a reviewer or a participant.
+  Builds carry over while a PR's head commit stays put. A repo or host that fails keeps the last check's items. The
+  panel asks for a check with `cc.prs.request`, as does `herdr-app do cc-status.prs`.
 - Status bar: the PR chip is the `cc.github` PR of the shown space and branch (else of the branch, else of the space):
   `#N`, ✓/◌/✕ CI, approved or changes requested, draft; a click opens it, and Fix CI (failed only) starts Claude
   as the Inbox and Board do (`fixCiTask`, kept in step in all three). The System pill (adapted from dobraga/herdr-mods'
@@ -152,7 +158,7 @@ usage bars.
 
 ## Done when
 
-- `node install.mjs` prints `ok` for all thirteen `cc-*` mods and `node --test tests/` passes and `herdr-app status` shows no errors.
+- `node install.mjs` prints `ok` for all fourteen `cc-*` mods and `node --test tests/` passes and `herdr-app status` shows no errors.
 - `node scripts/preview.mjs` saves `preview.png` and `docs/board.png` showing the Inbox with five items and the
   Board with six cards, Tasks showing ENG-412's goal, plan, decisions, three changed files and two commits.
 - ⌘⌥2 shows the Board and ⌘⌥1 the terminals; ⌘⌥I/J/T switch the panel.

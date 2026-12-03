@@ -47,6 +47,19 @@ export function bitbucketClient({ run, fetch, keychain = "herdr-bitbucket" }) {
     return res.json();
   }
 
+  // Every page of a list, up to `pages` of them.
+  async function all(auth, path, params, pages = 4) {
+    const out = [];
+    let page = await get(auth, path, params);
+    for (let n = 1; ; n++) {
+      out.push(...(page.values ?? []));
+      if (!page.next || n >= pages) return out;
+      const res = await fetch(page.next, { headers: { Authorization: basicAuth(auth), Accept: "application/json" } });
+      if (!res.ok) throw new Error(`Bitbucket answered ${res.status}`);
+      page = await res.json();
+    }
+  }
+
   // Everything a refresh needs, with the token read once. null when there's no token.
   async function session() {
     // No Keychain item: Bitbucket stays quiet.
@@ -77,6 +90,28 @@ export function bitbucketClient({ run, fetch, keychain = "herdr-bitbucket" }) {
         return (list.values ?? [])
           .filter((p) => !(p.participants ?? []).some((x) => x.user?.uuid === me.uuid && (x.approved || x.state)))
           .map((p) => ({ number: p.id, title: p.title, url: p.links?.html?.href ?? "", repo: `${remote.workspace}/${remote.repo}`, author: p.author?.display_name ?? "" }));
+      },
+      // A workspace's repos changed since a time (a push, a merge), for the PRs panel: { workspace, repo }.
+      async activeRepos(workspace, since) {
+        const list = await all(auth, `/repositories/${encodeURIComponent(workspace)}`, {
+          q: `updated_on >= ${new Date(since).toISOString()}`, pagelen: 100, fields: "next,values.slug",
+        });
+        return list.map((r) => ({ workspace, repo: r.slug }));
+      },
+      // A repo's open PRs (drafts included) with their people, for the PRs panel to pick yours from (see prs.js).
+      // Bitbucket can't filter on participants, so it's every open PR.
+      async openPrs(remote) {
+        return all(auth, `${repoPath(remote)}/pullrequests`, {
+          state: "OPEN", pagelen: 50,
+          fields: "next,values.id,values.title,values.draft,values.updated_on,values.comment_count,values.links.html.href,values.author.uuid,values.author.display_name,"
+            + "values.source.branch.name,values.source.commit.hash,values.destination.branch.name,values.reviewers.uuid,"
+            + "values.participants.role,values.participants.approved,values.participants.state,values.participants.user.uuid",
+        });
+      },
+      // A commit's builds, as buildState gives them.
+      async builds(remote, hash) {
+        const list = await get(auth, `${repoPath(remote)}/commit/${hash}/statuses`, { pagelen: 100, fields: "values.key,values.name,values.state,values.url" });
+        return buildState(list.values);
       },
       // Your PRs in a repo updated between two times, for the standup: "repo #id title (state) url".
       async mine(remote, from, to) {

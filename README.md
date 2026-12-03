@@ -2,7 +2,8 @@
 
 A [Herdr](https://herdr.dev) app layout for running many coding agents at once, built on Herdr's own `main`: the same
 spaces and agents sidebar, plus an **Inbox** of what needs you (blocked or finished agents, Slack asks, failed CI,
-review requests), your **Jira** issues linked to the agents working on them, a **Tasks** summary per issue, a
+review requests), your **Jira** issues linked to the agents working on them, the open **PRs** you wrote, review or
+watch, a **Tasks** summary per issue, a
 **Board** of all work, a **standup** draft, and Claude Code and Codex **usage** bars. Pull requests and builds come
 from **GitHub** or **Bitbucket Cloud**, whichever hosts the repo.
 
@@ -72,6 +73,7 @@ minute). The installer writes it only when it's missing. New installs start with
 |---|---|---|
 | GitHub | on, every 3 min, review requests asked of you | free (`gh`) |
 | Bitbucket | on (quiet until there's a token), with GitHub's interval | free (REST API) |
+| PRs tab | on, every 10 min, through GitHub and Bitbucket (whichever is on) | free |
 | Jira | on, every 15 min (5 is fine with a token), 07–22; your unresolved issues | free with a Jira token; else a Haiku run, under 1¢ |
 | Slack sweep | **off**; when on, hourly, 09–19, Sonnet | 30–45¢ a run on Sonnet |
 | Standup draft | **off**; when on, 23:00 on weekdays, Sonnet | about 25¢ a run |
@@ -91,10 +93,11 @@ paying to fail; a free check of Claude Code's own "needs sign-in" list catches m
 
 | Mod | Where | What it does |
 |---|---|---|
-| `cc-tabs` | tab bar | Herdr's tab bar, with a Terminals | Board toggle (⌘⌥1, ⌘⌥2) and Inbox · Jira · Tasks · Files · Changes buttons (⌘⌥I, ⌘⌥J, ⌘⌥T), the Inbox count and each tab's Jira issue |
+| `cc-tabs` | tab bar | Herdr's tab bar, with a Terminals | Board toggle (⌘⌥1, ⌘⌥2) and Inbox · Jira · PRs · Tasks · Files · Changes buttons (⌘⌥I, ⌘⌥J, ⌘⌥T), the Inbox count, the count of reviews waiting on you and each tab's Jira issue |
 | `cc-board` | center (stack with the terminals) | One card per piece of work (agent, Jira issue and PR joined by branch) in Needs you, In progress, In review and Todo (backlog issues too); filters by the Start dialog's folders; click selects the tab and shows Tasks, Open goes to the terminal, plus Fix CI, PR, Start and Jira |
 | `cc-inbox` | side panel | Claude sessions a reboot or a herdr-core restart stopped (Resume all types `claude --resume` into each restored shell), blocked agents with their prompt (a Claude Code permission prompt or question gets a button per option, or its boxes and Next, pressed only if that dialog is still on screen), finished agents, Slack asks, failed CI on your branches' PRs (Fix CI starts Claude on it), PRs that request your review; the standup draft at its foot |
 | `cc-jira` | side panel | Your open Jira issues by status, backlog included, each linked to the space and tab on its branch, with agent status and PR checks; Start on unlinked ones |
+| `cc-prs` | side panel | Open and draft PRs you're on, in Mine, Reviewing (the ones waiting on your review first, with "Review") and Watching (Bitbucket: you've commented or approved; GitHub: you've commented, or are mentioned or assigned): repo, number, author, target branch, checks, the review state from your side, and the space and tab on its branch (a click goes there); a click on the PR opens it |
 | `cc-start` | dialog | Start from issue: a new worktree on a branch named by your pattern, next to the repo as `<repo>-<issue key>` (or a tab), Claude in plan, auto or ask-first mode, the whole issue as its first message (description and comments, read from Jira as the dialog opens: a few seconds and under a cent), and optionally move the issue to In Progress |
 | `cc-tasks` | side panel | For each tab of the shown space: goal, plan, decisions, assumptions, what's not done (from `.agents/tasks/`), plus changed files, commits and PR checks from git; a red box when the agent is waiting on you |
 | `cc-agents` | sidebar | Herdr's Agents list, plus each Claude Code agent's model ("Opus 5.5", the full id on hover), as of its last reply |
@@ -103,13 +106,17 @@ paying to fail; a free check of Claude Code's own "needs sign-in" list catches m
 | `cc-standup` | pane | The standup draft as bullets: click to edit, × to drop, press-and-release on another bullet to move it there, ✦ or the box below to have Claude change one bullet or the whole draft; Undo (10 steps), Write now, Copy. Opened from the Inbox footer |
 | `cc-usage` | sidebar foot | Claude Code and Codex plan usage: a bar per limit window with its reset time, and Claude's extra-usage credits (spent of the monthly limit) when on; amber from 70%, red from 90% or a reached limit; click to refresh |
 | `cc-settings` | dialog | The settings above, with a daily cost estimate and the Bitbucket sign-in state |
-| `cc-status` | status bar | Status bar (the shown branch's PR with its CI and review, and Fix CI when it failed; CPU, memory, disk and network, a click for their history and the busiest processes), and the only fetcher: writes `cc.github` (PRs from both hosts), `cc.bitbucket`, `cc.snippets`, `cc.asks`, `cc.sessions`, `cc.restore`, `cc.jira` and `cc.slack` to shared state, and presses the keys of an answer clicked in the Inbox |
+| `cc-status` | status bar | Status bar (the shown branch's PR with its CI and review, and Fix CI when it failed; CPU, memory, disk and network, a click for their history and the busiest processes), and the only fetcher: writes `cc.github` (PRs from both hosts), `cc.prs` (the PRs tab), `cc.bitbucket`, `cc.snippets`, `cc.asks`, `cc.sessions`, `cc.restore`, `cc.jira` and `cc.slack` to shared state, and presses the keys of an answer clicked in the Inbox |
 
 What it runs: `git rev-parse` and `git remote get-url origin` once per folder; for each local space's feature branch
 every 3 minutes, `gh pr view` on GitHub repos or two Bitbucket API calls (the branch's open PR, its commit's build
 statuses) on Bitbucket ones; review requests every 5 minutes (`gh search prs user-review-requested:@me`, and on
 Bitbucket the open PRs listing you as a reviewer in each Bitbucket repo open in Herdr or under the repo folders, since
-Bitbucket has no workspace-wide search); `hc read` when an agent becomes blocked and when its screen changes while blocked; and every 15 seconds, for each
+Bitbucket has no workspace-wide search); for the PRs tab every 10 minutes, on GitHub four `gh search prs` (`--author`,
+`user-review-requested:`, `--reviewed-by` and `--involves`, all `@me`) and a `gh pr view` per PR found, and on Bitbucket
+the repos changed in the last 60 days in the workspaces of the repos under the repo folders, then each one's open PRs
+(about one call per repo: 50 repos is about 50 calls and 5 seconds) and a build-status call per PR of yours whose head
+commit moved; `hc read` when an agent becomes blocked and when its screen changes while blocked; and every 15 seconds, for each
 local Claude Code terminal (and each one it remembers), `hc get`, its `~/.claude/sessions/<pid>.json` and `tail -c` of its
 transcript (for the model). For the System pill, every 5 seconds (2 while its card is open; Settings changes it or turns it
 off): `top -l 2 -n 0 -s 1`, `vm_stat`, `sysctl -n hw.memsize`, `df -k` and `netstat -ib`, plus `ps`, swap, core count and

@@ -67,6 +67,17 @@
         { "number": 102, "title": "Batch writes to the ledger", "url": "https://github.com/acme/payments/pull/102", "repo": "acme/payments", "author": "maya-r" }
       ]
     },
+    "cc.prs": {
+      "at": 240, "needs": 1, "running": false, "error": null,
+      "items": [
+        { "host": "github", "key": "github:acme/checkout-api#88", "repo": "acme/checkout-api", "number": 88, "title": "ENG-412: retry webhook deliveries with backoff", "url": "https://github.com/acme/checkout-api/pull/88", "author": "you", "draft": false, "branch": "eng-412-retry-webhooks", "target": "main", "updated": 1200, "comments": 0, "head": "", "role": "author", "yours": null, "review": "REVIEW_REQUIRED", "ci": "pending", "failed": [] },
+        { "host": "github", "key": "github:acme/web-app#91", "repo": "acme/web-app", "number": 91, "title": "ENG-405: notification settings tab", "url": "https://github.com/acme/web-app/pull/91", "author": "you", "draft": false, "branch": "eng-405-notification-settings", "target": "main", "updated": 5400, "comments": 0, "head": "", "role": "author", "yours": null, "review": "CHANGES_REQUESTED", "ci": "fail", "failed": [{"name": "lint", "url": "https://github.com/acme/web-app/actions"}] },
+        { "host": "github", "key": "github:acme/data-pipeline#93", "repo": "acme/data-pipeline", "number": 93, "title": "Spike: partitioned backfill", "url": "https://github.com/acme/data-pipeline/pull/93", "author": "you", "draft": true, "branch": "", "target": "main", "updated": 172800, "comments": 0, "head": "", "role": "author", "yours": null, "review": "", "ci": "none", "failed": [] },
+        { "host": "github", "key": "github:acme/payments#102", "repo": "acme/payments", "number": 102, "title": "Batch writes to the ledger", "url": "https://github.com/acme/payments/pull/102", "author": "maya-r", "draft": false, "branch": "", "target": "main", "updated": 2700, "comments": 0, "head": "", "role": "reviewer", "yours": null, "review": "REVIEW_REQUIRED", "ci": "pass", "failed": [] },
+        { "host": "github", "key": "github:acme/web-app#87", "repo": "acme/web-app", "number": 87, "title": "Dark mode colour tokens", "url": "https://github.com/acme/web-app/pull/87", "author": "sam-k", "draft": false, "branch": "", "target": "main", "updated": 7200, "comments": 0, "head": "", "role": "reviewer", "yours": "approved", "review": "APPROVED", "ci": "pass", "failed": [] },
+        { "host": "github", "key": "github:acme/checkout-api#84", "repo": "acme/checkout-api", "number": 84, "title": "Idempotency keys for refunds", "url": "https://github.com/acme/checkout-api/pull/84", "author": "lee-w", "draft": false, "branch": "", "target": "main", "updated": 86400, "comments": 0, "head": "", "role": "watching", "yours": null, "review": "REVIEW_REQUIRED", "ci": "pass", "failed": [] }
+      ]
+    },
     "cc.slack": {
       "lastAt": 600,
       "items": [

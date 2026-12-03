@@ -29,7 +29,7 @@ export function dailyCost(s) {
 export default class Settings extends View {
   init(_props, cx) {
     const s = shared("cc.settings");
-    this.draft = s ? clone({ repoRoots: s.repoRoots, github: s.github, bitbucket: s.bitbucket, jira: s.jira, slack: s.slack, standup: s.standup, usage: s.usage, system: s.system ?? { enabled: true, everySec: 5 } }) : null;
+    this.draft = s ? clone({ repoRoots: s.repoRoots, github: s.github, bitbucket: s.bitbucket, jira: s.jira, slack: s.slack, standup: s.standup, usage: s.usage, system: s.system ?? { enabled: true, everySec: 5 }, prs: s.prs ?? { enabled: true, everyMin: 10 } }) : null;
     this.roots = InputState.new({ value: (s?.repoRoots ?? []).map(tilde).join(", "), placeholder: "Leave empty: the folders of the repos open in Herdr" });
     this.site = InputState.new({ value: s?.jira?.site ?? "", placeholder: "Leave empty: found on the first check (you.atlassian.net)" });
     this.jql = InputState.new({ value: s?.jira?.jql ?? "", placeholder: "Leave empty: issues assigned to you that aren't done" });
@@ -91,7 +91,7 @@ export default class Settings extends View {
       .child(div().flex_1().min_w(0).child(control));
     const card = (id, title, sub, enabled, flip, body) => v_flex().id(id).p(14).gap(4).rounded(10).bg(t.background).border_1().border_color(t.border)
       .child(h_flex().gap(10).items_center()
-        .child(v_flex().flex_1().gap(1).child(div().font_semibold().child(title)).child(div().text_size(11.5).text_color(t.dim).child(sub)))
+        .child(v_flex().flex_1().min_w(0).gap(1).child(div().font_semibold().child(title)).child(div().text_size(11.5).text_color(t.dim).child(sub)))
         .when(Boolean(flip), (el) => el.child(toggle(`${id}-on`, enabled, flip))))
       .when(enabled !== false, (el) => el.child(v_flex().pt(6).children(body)));
     const hours = (x) => seg(`${x}-hours`, HOURS, HOURS.find((h) => h.v.join() === d[x].hours.join())?.id ?? "", (id) => { d[x].hours = HOURS.find((h) => h.id === id).v; });
@@ -115,6 +115,10 @@ export default class Settings extends View {
         ]))
         .child(card("bb", "Bitbucket", "PR checks for repos on bitbucket.org and review requests in your repo folders, through Bitbucket's API. Free; checked as often as GitHub.",
           d.bitbucket.enabled, () => { d.bitbucket.enabled = !d.bitbucket.enabled; }, [this.bitbucketStatus(t, d.bitbucket.keychain)]))
+        .child(card("prs", "PRs tab", "Open and draft pull requests you wrote, review or follow, through GitHub and Bitbucket above. On Bitbucket, one call per repo changed in the last 60 days, each check.",
+          d.prs.enabled, () => { d.prs.enabled = !d.prs.enabled; }, [
+            row("Check every", seg("prs-every", [5, 10, 30].map((m) => ({ id: m, label: `${m} min` })), d.prs.everyMin, (v) => { d.prs.everyMin = v; })),
+          ]))
         .child(card("jira", "Jira", "Your open issues, through Jira's API with a token (free), else Claude's Atlassian connector.", d.jira.enabled, () => { d.jira.enabled = !d.jira.enabled; }, [
           this.jiraStatus(t, d.jira.keychain ?? "herdr-jira"),
           row("Check every", every("jira", [5, 15, 30, 60])),
