@@ -1,9 +1,9 @@
 // A lazy file browser for the focused pane's folder, with bounded previews that can be edited and saved.
 // Herdr's shipped `files` mod (herdr-app 0.1.21) plus each file's modification date (see modified() and when())
-// and editing (edit.js has the rules; see save(), go() and the bars in render()).
+// and editing (edit.js has the rules; see save(), go() and the bars in render()), and a right-click menu: menu().
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, openOverlay, theme, settings, window, props } from "herdr";
 import { describeText, indentOf, save as saveText } from "./edit.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
@@ -343,6 +343,15 @@ export default class Files extends View {
     });
   }
 
+  // Right-click: the file menu (cc-file-menu) for a path under the shown folder; null is the folder itself.
+  menu(path, dir) {
+    // Only this machine's files can be shown (another machine's have no window here), and under WSL a space's
+    // paths are the Linux guest's, which Explorer can't open.
+    if (!this.root || this.on || (window()?.platform === "windows" && settings()?.wsl)) return;
+    // 44 px: one 31 px row, the menu's 5 px padding and its border.
+    openOverlay({ mod: "cc-file-menu", kind: "popup", width: 220, height: 44, props: { path: path ? under(this.root, path) : this.root, dir } });
+  }
+
   rows(prefix, depth, out, t) {
     if (out.length >= TOTAL || depth > 40) return out;
     for (const entry of this.entries.get(prefix) ?? []) {
@@ -350,6 +359,7 @@ export default class Files extends View {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name, open = this.folders.has(path), mark = this.marks[under(this.root, path)];
       out.push(h_flex().id(`file-${path}`).h(28).flex_none().pl(8 + depth * 18).pr(8).gap(7).items_center().rounded(7).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => entry.dir ? this.toggle(path, cx) : this.show(path, cx))
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(path, entry.dir); })
         .child(entry.dir ? svg(`mods/cc-files/chevron-${open ? "down" : "right"}.svg`).size(12).flex_none().text_color(t.dim) : div().w(12).flex_none())
         .child(svg(`mods/cc-files/${entry.dir ? "folder" : "file"}.svg`).size(14).flex_none().text_color(t.muted))
         .child(div().flex_1().min_w(0).truncate().child(entry.name))
@@ -398,7 +408,8 @@ export default class Files extends View {
       .key_context("CcFiles").on_action(SAVE_ACTION, (_ev, cx) => this.save(cx))
       .on_key_down((ev, cx) => { if (ev.keystroke === SAVE_KEY() && !ev.is_held && this.code) { cx.stop_propagation(); this.save(cx); } })
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+      .child(h_flex().id("files-header").h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
+        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); this.menu(this.file, !this.file); })
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
         .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.go(null, cx)).child("←")))
@@ -409,7 +420,7 @@ export default class Files extends View {
         .when(Boolean(e.dirty), el => el
           .child(button("files-revert", "Revert", false, cx => { this.show(this.file, cx); cx.notify(); }, "Drop my edits and read the file again"))
           .child(button("files-save", e.saving ? "Saving…" : "Save", true, cx => this.save(cx), mac() ? "Save (⌘S)" : "Save (Ctrl+S)"))))
-      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
+      .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).on_mouse_down("right", (_e, cx) => this.menu(null, true)).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
       .when(Boolean(this.file) && Boolean(bar), el => el.child(bar))

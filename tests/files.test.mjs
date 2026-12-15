@@ -2,6 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PREVIEW_LIMIT, describeText, indentOf, save } from "../mods/cc-files/edit.js";
+import { revealCommand, revealLabel } from "../mods/cc-file-menu/reveal.js";
 
 test("describeText: an ordinary file here is editable and shown whole", () => {
   assert.deepEqual(describeText("a\nb\n"), { value: "a\nb\n", editable: true, note: null });
@@ -94,4 +95,26 @@ test("save: the file is as it was but the write failed (permissions): that's a f
 test("save: when the file can't be read either, report the write's error", async () => {
   const io = { write: async () => { throw new Error("disk full"); }, read: async () => { throw new Error("gone"); } };
   assert.deepEqual(await save(io, "/p/a", "x", "old"), { failed: "disk full" });
+});
+
+test("revealCommand: macOS selects a file in Finder and opens a folder", () => {
+  assert.deepEqual(revealCommand("macos", "/Users/me/p/a b.txt", false), ["open", ["-R", "/Users/me/p/a b.txt"]]);
+  assert.deepEqual(revealCommand("macos", "/Users/me/p", true), ["open", ["/Users/me/p"]]);
+});
+
+test("revealCommand: Windows uses Explorer with backslashes", () => {
+  assert.deepEqual(revealCommand("windows", "C:/p/a.txt", false), ["explorer", ["/select,C:\\p\\a.txt"]]);
+  assert.deepEqual(revealCommand("windows", "C:/p", true), ["explorer", ["C:\\p"]]);
+});
+
+test("revealCommand: elsewhere opens the folder", () => {
+  assert.deepEqual(revealCommand("linux", "/home/me/p/a.txt", false), ["xdg-open", ["/home/me/p"]]);
+  assert.deepEqual(revealCommand("linux", "/a.txt", false), ["xdg-open", ["/"]]);
+  assert.deepEqual(revealCommand("linux", "/home/me/p", true), ["xdg-open", ["/home/me/p"]]);
+});
+
+test("revealLabel", () => {
+  assert.equal(revealLabel("macos"), "Open in Finder");
+  assert.equal(revealLabel("windows"), "Show in Explorer");
+  assert.equal(revealLabel("linux"), "Show in file manager");
 });
