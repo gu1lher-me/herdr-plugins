@@ -1,8 +1,10 @@
-// A lazy file browser for the focused pane's folder, with bounded read-only previews.
-// Herdr's shipped `files` mod (herdr-app 0.1.21) plus each file's modification date: see modified() and when().
+// A lazy file browser for the focused pane's folder, with bounded previews that can be edited and saved.
+// Herdr's shipped `files` mod (herdr-app 0.1.21) plus each file's modification date (see modified() and when())
+// and editing (edit.js has the rules; see save(), go() and the bars in render()).
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, writeTextFile, watchFolder, theme, settings, window, props } from "herdr";
+import { describeText, indentOf, save as saveText } from "./edit.js";
 
 // The panels share data in one VM, but their host tasks belong to separate copies.
 const scans = globalThis[Symbol.for("herdr.repoStatus.v2")] ??= new Map();
@@ -114,12 +116,23 @@ function when(ms) {
 }
 const fullDate = ms => { const d = new Date(ms); return `Modified ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
+const SAVE_ACTION = "cc-files-save";
+const mac = () => window()?.platform === "macos";
+// Herdr spells the platform key `cmd` everywhere, which on Windows and Linux is the Windows key: use Ctrl there.
+const SAVE_KEY = () => mac() ? "cmd-s" : "ctrl-s";
+
 export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.pending = new Set(); this.marks = {};
+    // The open file's editing state: disk (its text as read), editable, note (why not), dirty, conflict ({ now }: the
+    // file changed under us), leaving ({ path }: where an unsaved file was asked to go), saving, failed.
+    this.edit = {};
+    // The keymap is the app's, not this view's: bind once however many copies of the panel exist.
+    const bound = globalThis[Symbol.for("cc-files.save-key")] ??= new Set();
+    if (!bound.has(SAVE_KEY())) { bound.add(SAVE_KEY()); cx.bind_keys([{ keystroke: SAVE_KEY(), action: SAVE_ACTION, context: "CcFiles" }]); }
     this.refresh(cx);
-    cx.timer.every(500, cx => this.refreshIfDue(cx));
+    cx.timer.every(500, cx => { this.syncDirty(cx); this.refreshIfDue(cx); });
   }
 
   refreshIfDue(cx) {
@@ -172,14 +185,18 @@ export default class Files extends View {
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
-        this.saved.set(this.context.key, { folders: this.folders, file: this.file });
+        // Unsaved edits stay with their space: the editor isn't released, and comes back as it was.
+        const keep = this.edit.dirty ? { code: this.code, edit: this.edit } : null;
+        if (keep) this.code = null;
+        this.saved.set(this.context.key, { folders: this.folders, file: this.file, keep });
         this.context.watch?.pending?.cancel();
       }
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map(); this.folders = new Set(saved?.folders);
       this.pending = new Set(); this.marks = {}; this.show(null); this.error = null; this.limited = false;
       this.loading = false;
-      if (saved?.file) this.show(saved.file, cx);
+      if (saved?.keep) { this.file = saved.file; this.code = saved.keep.code; this.edit = saved.keep.edit; saved.keep = null; }
+      else if (saved?.file) this.show(saved.file, cx);
     }
     const context = this.context;
     const now = Date.now();
@@ -263,7 +280,7 @@ export default class Files extends View {
   }
 
   show(path, cx) {
-    this.code?.release(); this.code = null; this.file = path; this.fileError = null;
+    this.code?.release(); this.code = null; this.file = path; this.fileError = null; this.edit = {};
     if (!path || !cx) return;
     const context = this.context, root = this.root, on = this.on;
     cx.spawn(async cx => {
@@ -271,13 +288,58 @@ export default class Files extends View {
         const text = await readTextFile(under(root, path), { on });
         if (this.file !== path || !this.current(context)) return;
         if (text === null) { this.fileError = "This file is no longer available"; return; }
-        if (text.includes("\0")) { this.fileError = "Binary file · no text preview"; return; }
+        const shown = describeText(text, { remote: Boolean(on) });
+        if (shown.error) { this.fileError = shown.error; return; }
         const t = theme(), ext = path.includes(".") ? path.split(".").pop() : "txt";
-        this.code = EditorState.new({ language: LANG[ext] ?? ext, readonly: true,
-          value: text.length > 400000 ? text.slice(0, 400000) + "\n… (file truncated)" : text,
+        const state = EditorState.new({ language: LANG[ext] ?? ext, readonly: !shown.editable, value: shown.value,
+          // The panel is narrow: wrap what you edit. Tab follows the file's own indent.
+          ...(shown.editable ? { soft_wrap: true, ...indentOf(text) } : {}),
           syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3, number: t.ansi1, constant: t.ansi6 } });
+        this.code = state;
+        this.edit = { editable: shown.editable, note: shown.note, disk: text };
+        if (shown.editable) state.on("change", (_e, cx) => { if (this.code === state) this.syncDirty(cx); });
       } catch { if (this.file === path && this.current(context)) this.fileError = "Cannot preview this file (binary, too large, or unreadable)"; }
       finally { cx.notify(); }
+    });
+  }
+
+  // Whether the editor holds what's on disk. "change" says so as you type; the timer checks too, because a change
+  // made some other way (undo, paste) isn't known to report.
+  syncDirty(cx) {
+    const e = this.edit;
+    if (!this.code || !e.editable) return;
+    const dirty = this.code.value() !== e.disk;
+    if (dirty !== Boolean(e.dirty)) { e.dirty = dirty; cx.notify(); }
+  }
+
+  // Opens a file, or the tree (null), unless the open one has unsaved edits: then it asks first (see the bar).
+  go(path, cx) {
+    if (this.edit.dirty) this.edit.leaving = { path };
+    else this.show(path, cx);
+    cx.notify();
+  }
+
+  // Writes the editor's text over the file. `overwrite` is for a file that changed meanwhile: it replaces the
+  // text just seen instead of the text first read.
+  save(cx, { overwrite = false } = {}) {
+    const e = this.edit, state = this.code;
+    if (!state || !e.editable || e.saving || (e.conflict && !overwrite) || (!e.dirty && !overwrite)) return;
+    const abs = under(this.root, this.file), text = state.value(), expected = overwrite ? e.conflict.now : e.disk;
+    e.saving = true; e.failed = null;
+    cx.notify();
+    cx.spawn(async cx => {
+      let r;
+      try { r = await saveText({ write: writeTextFile, read: p => readTextFile(p) }, abs, text, expected); }
+      catch (error) { r = { failed: String(error?.message ?? error) }; }
+      e.saving = false;
+      if (r.saved) {
+        e.disk = text; e.conflict = null;
+        // Typed since the save began? The editor is gone if the file was closed meanwhile.
+        try { e.dirty = state.value() !== text; } catch { e.dirty = false; }
+        if (e.leaving && !e.dirty && this.edit === e) this.show(e.leaving.path, cx);
+      } else if (r.conflict !== undefined) e.conflict = { now: r.conflict };
+      else e.failed = r.failed;
+      cx.notify();
     });
   }
 
@@ -304,17 +366,53 @@ export default class Files extends View {
     const t = theme();
     const font = this.code ? settings() : null;
     const bare = props()?.bare === true;
+    const e = this.edit;
+    const button = (id, label, primary, action, tip) => div().id(id).flex_none().px(8).py(2).rounded(5).text_size(11).font_medium().border_1()
+      .border_color(primary ? t.solid : t.border).bg(primary ? t.solid : t.raised).text_color(primary ? t.solid_foreground : t.foreground)
+      .hover(s => s.opacity(0.85)).when(Boolean(tip), el => el.tooltip(tip)).on_click((_e, cx) => action(cx)).child(label);
+    // One notice under the header, most pressing first: the file changed under us, a save failed, we're asked to
+    // leave unsaved edits, or it's read-only.
+    const notice = (text, ...buttons) => v_flex().flex_none().px(14).py(8).gap(6).border_b(1).border_color(t.border).bg(t.raised)
+      .child(div().text_size(12).text_color(t.foreground).child(text))
+      .child(h_flex().gap(6).children(buttons));
+    const gone = e.conflict && e.conflict.now === null;
+    const bar = e.conflict
+      ? notice(gone ? "This file was deleted since you opened it." : "This file changed on disk since you opened it.",
+        button("files-overwrite", gone ? "Recreate" : "Overwrite", true, cx => this.save(cx, { overwrite: true })),
+        ...(gone ? [] : [button("files-reload", "Reload", false, cx => { this.show(this.file, cx); cx.notify(); }, "Drop my edits and read the file again")]),
+        button("files-keep", "Keep editing", false, cx => { e.conflict = null; e.leaving = null; cx.notify(); }))
+      : e.failed
+        ? notice(`Could not save: ${e.failed}`, button("files-dismiss", "Dismiss", false, cx => { e.failed = null; cx.notify(); }))
+        : e.leaving
+          ? notice("This file has unsaved changes.",
+            button("files-leave-save", e.saving ? "Saving…" : "Save", true, cx => this.save(cx)),
+            button("files-leave-discard", "Discard", false, cx => { this.show(e.leaving.path, cx); cx.notify(); }),
+            button("files-leave-cancel", "Cancel", false, cx => { e.leaving = null; cx.notify(); }))
+          : e.note
+            ? div().flex_none().px(14).py(5).text_size(11).text_color(t.dim).border_b(1).border_color(t.border).child(e.note)
+            : null;
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
+      // ⌘S (Ctrl+S) while the keyboard is in the editor: the binding made in init dispatches the action handled
+      // here. The key handler is a fallback in case the key reaches this view as a plain key press instead;
+      // if both ran, the second save would find one already running and do nothing.
+      .key_context("CcFiles").on_action(SAVE_ACTION, (_ev, cx) => this.save(cx))
+      .on_key_down((ev, cx) => { if (ev.keystroke === SAVE_KEY() && !ev.is_held && this.code) { cx.stop_propagation(); this.save(cx); } })
       .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
       .child(h_flex().h(bare ? 32 : 42).flex_none().px(14).gap(8).items_center()
         .when(bare, el => el.text_size(12.5))
         .when(!bare, el => el.border_b(1).border_color(t.border))
-        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => { this.show(null); cx.notify(); }).child("←")))
+        .when(Boolean(this.file), el => el.child(div().id("files-back").w(20).cursor_pointer().text_color(t.muted).on_click((_e, cx) => this.go(null, cx)).child("←")))
         .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .child(h_flex().flex_1().min_w(0).gap(6).items_center().justify_end()
+          .when(Boolean(e.dirty), el => el.child(div().id("files-dirty").flex_none().text_color(t.blocked).tooltip("Unsaved changes").child("●")))
+          .child(div().min_w(0).truncate().text_right().text_size(bare ? 12.5 : 12).text_color(t.dim).child(this.file ?? this.root?.split(/[\\/]/).pop() ?? "")))
+        .when(Boolean(e.dirty), el => el
+          .child(button("files-revert", "Revert", false, cx => { this.show(this.file, cx); cx.notify(); }, "Drop my edits and read the file again"))
+          .child(button("files-save", e.saving ? "Saving…" : "Save", true, cx => this.save(cx), mac() ? "Save (⌘S)" : "Save (Ctrl+S)"))))
       .when(!this.file, el => el.child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().p(6).children(this.rows("", 0, [], t))
         .when(Boolean(this.error) || !this.entries.get("")?.length, el => el.child(div().p(8).text_size(12).text_color(t.dim).child(this.error || (this.loading ? "Loading files…" : this.root ? "No files" : "No folder"))))
         .when(this.limited, el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total")))))
+      .when(Boolean(this.file) && Boolean(bar), el => el.child(bar))
       .when(Boolean(this.file), el => el.child(this.code
         ? Editor.new(this.code).font_family(font.font_family).text_size(font.font_size).flex_1().min_h(0)
         : div().p(12).text_color(t.dim).child(this.fileError || "Loading file…")));
