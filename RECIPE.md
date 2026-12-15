@@ -70,9 +70,26 @@ usage bars.
   (`cc-inbox`), `jira` (`cc-jira`), `prs` (`cc-prs`), `tasks` (`cc-tasks`), `files` (`cc-files`), `changes`, and a `usage` block (`cc-usage`)
   before `sidebar-footer`. Shipped mods kept: `workspace-chrome`, `spaces`, `pane`, `changes`,
   `worktree`, `menu`, `new-menu`.
-- `cc-files` is Herdr's `files` (0.1.18) with each file's modification date at the row's right (today `14:05`,
+- `cc-files` is Herdr's `files` (0.1.21) with each file's modification date at the row's right (today `14:05`,
   this year `Nov 25`, older `Nov 2024`; the full date on hover), from one `stat` per listed folder (GNU `-c %Y`,
-  else BSD `-f %m`; no dates when the line count doesn't match the files).
+  else BSD `-f %m`; no dates when the line count doesn't match the files), and editing. A file opens in an
+  editable `EditorState` unless it's cut off at 400,000 characters (a save would drop the rest), on another machine
+  (`writeTextFile` writes here only) or binary; the view says why. `edit.js` (tested in `tests/files.test.mjs`) has
+  the rules. Save is `writeTextFile(path, text, expected)` with `expected` the text read when the file opened, so a
+  file changed since is refused; the refusal doesn't say why, so `save()` reads the file again: other text (or none)
+  is a conflict (Overwrite writes over the text just seen, Recreate when it was deleted, Reload re-reads), the same
+  text is another failure ("Could not save"). Dirty is `value() !== disk`, set by the editor's `change` event and
+  rechecked by the 500 ms timer, because `change` didn't fire for `set_value` or `replace` in a headless check.
+  ← from a dirty file asks Save / Discard / Cancel; moving to another space keeps the unsaved `EditorState` with that
+  space's entry in `saved` and puts it back on return. ⌘S is `cx.bind_keys` (once, in `init`: the keymap is the app's)
+  in `key_context("CcFiles")` with an `on_action`, plus an `on_key_down` fallback; `cmd` is the Windows key off macOS,
+  so it's Ctrl+S there. Tab follows the file's indent (`indentOf`) and lines wrap.
+- `cc-file-menu` is the right-click menu of Files, opened by `openOverlay({ mod: "cc-file-menu", kind: "popup",
+  width: 220, height: 44, props: { path, dir } })` from a row, the empty tree (the folder) or the header (the open
+  file): `open -R <file>` selects it in Finder, `open <folder>` opens it (`reveal.js`: `explorer /select,` on Windows,
+  `xdg-open` on the folder elsewhere). It's a mod of its own because a mod can't import another mod's files (the
+  check says "resolves outside the application directory") and Herdr's `menu` has fixed items. Not offered for a
+  space on another machine, or under WSL.
 - `cc-agents` is Herdr's `agents` (0.1.18) with a Claude Code agent's model before its time, from shared `cc.sessions`.
   `cc-status` fills that every 15 seconds without hooks (`sessions.js`, tested in `tests/`): `hc get <terminal> --json`
   gives the program in front and its pid, `~/.claude/sessions/<pid>.json` its session id and folder, and the last
@@ -135,6 +152,12 @@ usage bars.
 
 - Herdr's `fs/promises` has no `rename`, and reads only inside HOME: write state files directly, keep them under
   the app home.
+- `writeTextFile` (tried with `herdr-app check`, which runs `init()` for real) keeps a file's mode (`+x` stays),
+  writes through a symlink to its target, leaves a file untouched when `expected` doesn't match, and keeps CRLF and
+  Unicode as given; it does drop macOS extended attributes (the replace is atomic). `EditorState.value()` returns
+  exactly what `value` was (CRLF, a missing final newline, emoji).
+- A popup opened by `openOverlay` without `at` appears at the pointer: with no real click (a test driving the panel)
+  it lands at a corner of the window.
 - `setShared` works only inside a `cx.spawn` task (or a handler), not in a bare promise callback: it fails silently.
 - Publishing shared state: spread the previous value first and the fresh fields last, or stale values win.
 - Gate paid schedules on an in-memory "started" time as well as saved state, or a failed save re-runs every minute.
@@ -158,10 +181,13 @@ usage bars.
 
 ## Done when
 
-- `node install.mjs` prints `ok` for all fourteen `cc-*` mods and `node --test tests/` passes and `herdr-app status` shows no errors.
+- `node install.mjs` prints `ok` for all fifteen `cc-*` mods and `node --test tests/` passes and `herdr-app status` shows no errors.
 - `node scripts/preview.mjs` saves `preview.png` and `docs/board.png` showing the Inbox with five items and the
   Board with six cards, Tasks showing ENG-412's goal, plan, decisions, three changed files and two commits.
 - ⌘⌥2 shows the Board and ⌘⌥1 the terminals; ⌘⌥I/J/T switch the panel.
+- In Files, a file opens editable; typing shows a dot, Revert and Save in the header, ⌘S saves it, and changing the
+  file from a terminal first makes Save offer Overwrite, Reload or Keep editing instead of overwriting. Right-click on
+  a row, the empty tree or the header shows Open in Finder, which selects the file (or opens the folder) in Finder.
 - With the connectors signed in, the Jira panel lists your issues and a Check now in the Inbox fills the Slack
   section; with them signed out, both show their Connect message.
 - With a Bitbucket token, Settings → Bitbucket says "Signed in as …", and a tab on a branch with an open Bitbucket
